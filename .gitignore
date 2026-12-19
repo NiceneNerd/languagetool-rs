@@ -1,0 +1,11 @@
+# upstream reference clones (read-only, not part of the build)
+/languagetool/
+/grammaria-ref/
+
+# generated data: extracted dictionaries, golden corpus, reference dumps
+/data/
+
+# rust
+/target/
+**/target/
+Cargo.lock

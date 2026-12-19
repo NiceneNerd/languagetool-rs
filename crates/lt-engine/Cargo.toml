@@ -1,0 +1,48 @@
+[package]
+name = "lt-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "LanguageTool's analysis and rule engine ported to Rust; English on the Grammaria fork core"
+# One license for the whole crate: LanguageTool's, whose French checker it
+# ports. THIRD_PARTY_LICENSES.md keeps the notices of the projects it builds on.
+license = "LGPL-2.1-or-later"
+repository = "https://github.com/WillIsback/grammaria-rc"
+readme = "README.md"
+keywords = ["grammar", "french", "spellcheck", "nlp", "languagetool"]
+categories = ["text-processing", "command-line-utilities"]
+# What crates.io receives: the engine and its data. The benchmark material,
+# the development tools and the tests (which read the benchmark) stay in the
+# repository.
+exclude = ["/eval", "/tools", "/tests", "/.github"]
+
+[[bin]]
+name = "lt-engine"
+path = "src/main.rs"
+
+[[bin]]
+name = "lt-engine-run"
+path = "src/bin/grammaria-run.rs"
+
+[lib]
+name = "lt_engine"
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.bench]
+inherits = "release"
+
+[dependencies]
+
+# Ported LanguageTool logic keeps its index loops and wide signatures, so the
+# port stays comparable line for line with the Java original.
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"

@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/lt-engine"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
