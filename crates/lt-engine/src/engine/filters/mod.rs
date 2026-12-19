@@ -28,6 +28,7 @@ mod determiner;
 mod english;
 mod interrogative;
 mod number_in_word;
+mod partial_pos;
 mod postponed_adjective;
 mod suggestions;
 mod suppress;
@@ -399,6 +400,85 @@ impl FrenchFilters {
 /// The filter factory of the French rule files, over [`FrenchFilters::global`].
 pub fn french_filter(class: &str) -> Option<Arc<dyn RuleFilter>> {
     FrenchFilters::global().filter(class)
+}
+
+/// The filters of the English rule files (the shared abstract filters of
+/// `org.languagetool.rules` and the `org.languagetool.rules.en` ones, as
+/// they are ported).
+#[derive(Clone, Default)]
+pub struct EnglishFilters {
+    env: Arc<FilterEnv>,
+}
+
+impl EnglishFilters {
+    pub fn new() -> EnglishFilters {
+        EnglishFilters::default()
+    }
+
+    /// The filter for a Java class, named in full or by its last segment.
+    /// `None` when the class has no port.
+    pub fn filter(&self, class: &str) -> Option<Arc<dyn RuleFilter>> {
+        let env = || self.env.clone();
+        let filter: Arc<dyn RuleFilter> = match class.rsplit('.').next().unwrap_or(class) {
+            "NoDisambiguationEnglishPartialPosTagFilter" => {
+                Arc::new(partial_pos::NoDisambiguationPartialPosTagFilter::new(env()))
+            }
+            "SuppressIfAnyRuleMatchesFilter" => {
+                Arc::new(suppress::SuppressIfAnyRuleMatchesFilter::new(env()))
+            }
+            "IsEnglishWordFilter" => Arc::new(english::IsEnglishWordFilter::new(env())),
+            _ => return None,
+        };
+        Some(filter)
+    }
+
+    /// The tagger the filters ask about English words.
+    pub fn set_english_tagger(&self, tagger: Arc<dyn WordTagger>) {
+        let _ = self.env.english_tagger.set(tagger);
+    }
+
+    /// How filters analyse a text (`JLanguageTool.analyzeText`). Only the
+    /// first call counts.
+    pub fn set_analyzer(&self, analyzer: Arc<dyn SentenceAnalyzer>) {
+        let _ = self.env.analyzer.set(analyzer);
+    }
+
+    /// The rules filters may run on a corrected text.
+    pub fn set_rules(&self, rules: &[GrammarRule]) {
+        let mut wanted: Vec<&str> = Vec::new();
+        for rule in rules {
+            let GrammarRule::Pattern(p) = rule else {
+                continue;
+            };
+            let Some(args) = p.rule.filter_args.as_deref() else {
+                continue;
+            };
+            for arg in args.split_whitespace() {
+                if let Some(ids) = arg.strip_prefix("ruleIDs:") {
+                    wanted.extend(ids.split(','));
+                }
+            }
+        }
+        let kept: Vec<PatternRule> = rules
+            .iter()
+            .filter_map(|rule| match rule {
+                GrammarRule::Pattern(p) => Some(p),
+                GrammarRule::Regex(_) => None,
+            })
+            .filter(|p| {
+                is_active(p)
+                    && wanted
+                        .iter()
+                        .any(|id| p.info.id == *id || p.info.full_id() == *id)
+            })
+            .map(|p| PatternRule {
+                info: p.info.clone(),
+                rule: p.rule.clone(),
+                anti_patterns: p.anti_patterns.clone(),
+            })
+            .collect();
+        let _ = self.env.rules.set(kept);
+    }
 }
 
 #[cfg(test)]

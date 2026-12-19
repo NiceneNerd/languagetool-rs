@@ -26,6 +26,13 @@ public final class LtDumper {
     PrintStream out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
     String mode = args[0];
     Language lang = Languages.getLanguageForShortCode(args[1]);
+    if (mode.equals("raw-lines") || mode.equals("disp-lines")) {
+      for (int i = 2; i < args.length; i++) {
+        String text = Files.readString(Path.of(args[i]), StandardCharsets.UTF_8);
+        out.print(dumpOracleLines(lang, text, mode.equals("raw-lines")));
+      }
+      return;
+    }
     StringBuilder sb = new StringBuilder("[");
     for (int i = 2; i < args.length; i++) {
       if (i > 2) {
@@ -36,11 +43,120 @@ public final class LtDumper {
         case "tokens" -> sb.append(dumpTokens(lang, args[i], text));
         case "analyze" -> sb.append(dumpAnalyze(lang, args[i], text));
         case "check" -> sb.append(dumpCheck(lang, args[i], text));
+        case "raw", "disp" -> sb.append(dumpOracle(lang, args[i], text, mode.equals("raw")));
         default -> throw new IllegalArgumentException("unknown mode: " + mode);
       }
     }
     sb.append(']');
     out.println(sb);
+  }
+
+  /**
+   * One oracle line per input line (one text per line): the token dump of
+   * that text, same shape as `raw`/`disp` without the file wrapper. Texts
+   * may not contain a newline.
+   */
+  private static String dumpOracleLines(Language lang, String text, boolean raw) throws IOException {
+    JLanguageTool lt = new JLanguageTool(lang);
+    StringBuilder out = new StringBuilder();
+    for (String line : text.split("\n", -1)) {
+      if (line.isEmpty()) {
+        continue;
+      }
+      out.append(dumpLine(lt, line, raw)).append('\n');
+    }
+    return out.toString();
+  }
+
+  /** The token dump of one text, as an array of sentences. */
+  private static String dumpLine(JLanguageTool lt, String text, boolean pre) throws IOException {
+    List<AnalyzedSentence> sents = lt.analyzeText(text);
+    StringBuilder sb = new StringBuilder();
+    sb.append('[');
+    for (int s = 0; s < sents.size(); s++) {
+      if (s > 0) {
+        sb.append(',');
+      }
+      AnalyzedTokenReadings[] toks = pre ? sents.get(s).getPreDisambigTokens() : sents.get(s).getTokens();
+      sb.append('[');
+      for (int t = 0; t < toks.length; t++) {
+        if (t > 0) {
+          sb.append(',');
+        }
+        AnalyzedTokenReadings atr = toks[t];
+        sb.append('[').append(esc(atr.getToken())).append(",[");
+        for (int r = 0; r < atr.getReadings().size(); r++) {
+          if (r > 0) {
+            sb.append(',');
+          }
+          var reading = atr.getReadings().get(r);
+          sb.append('[').append(esc(reading.getLemma())).append(',').append(esc(reading.getPOSTag())).append(']');
+        }
+        sb.append("],");
+        int flags = (atr.isImmunized() ? 1 : 0) | (atr.isIgnoredBySpeller() ? 2 : 0)
+            | (atr.isWhitespaceBefore() ? 4 : 0);
+        sb.append(flags).append(",[");
+        for (int c = 0; c < atr.getChunkTags().size(); c++) {
+          if (c > 0) {
+            sb.append(',');
+          }
+          sb.append(esc(atr.getChunkTags().get(c).getChunkTag()));
+        }
+        sb.append("]]");
+      }
+      sb.append(']');
+    }
+    sb.append(']');
+    return sb.toString();
+  }
+
+  /**
+   * Token dump in the `lt-engine-run raw|tokens` format: one JSON array of
+   * sentences, each an array of `["token",[["lemma","POSTAG"],...],flags,[chunks]]`
+   * where flags is 1 (immunized) | 2 (ignored by the speller) | 4 (whitespace
+   * before). `raw` keeps the pre-disambiguation tokens.
+   */
+  private static String dumpOracle(Language lang, String name, String text, boolean pre) throws IOException {
+    JLanguageTool lt = new JLanguageTool(lang);
+    List<AnalyzedSentence> sents = lt.analyzeText(text);
+    StringBuilder sb = new StringBuilder();
+    sb.append("{\"file\":").append(esc(name)).append(",\"lines\":[");
+    sb.append('[');
+    for (int s = 0; s < sents.size(); s++) {
+      if (s > 0) {
+        sb.append(',');
+      }
+      AnalyzedTokenReadings[] toks = pre ? sents.get(s).getPreDisambigTokens() : sents.get(s).getTokens();
+      sb.append('[');
+      for (int t = 0; t < toks.length; t++) {
+        if (t > 0) {
+          sb.append(',');
+        }
+        AnalyzedTokenReadings atr = toks[t];
+        sb.append('[').append(esc(atr.getToken())).append(",[");
+        for (int r = 0; r < atr.getReadings().size(); r++) {
+          if (r > 0) {
+            sb.append(',');
+          }
+          var reading = atr.getReadings().get(r);
+          sb.append('[').append(esc(reading.getLemma())).append(',').append(esc(reading.getPOSTag())).append(']');
+        }
+        sb.append("],");
+        int flags = (atr.isImmunized() ? 1 : 0) | (atr.isIgnoredBySpeller() ? 2 : 0)
+            | (atr.isWhitespaceBefore() ? 4 : 0);
+        sb.append(flags).append(",[");
+        for (int c = 0; c < atr.getChunkTags().size(); c++) {
+          if (c > 0) {
+            sb.append(',');
+          }
+          sb.append(esc(atr.getChunkTags().get(c).getChunkTag()));
+        }
+        sb.append("]]");
+      }
+      sb.append(']');
+    }
+    sb.append("]}");
+    return sb.toString();
   }
 
   private static String dumpTokens(Language lang, String name, String text) throws IOException {

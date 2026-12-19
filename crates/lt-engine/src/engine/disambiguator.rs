@@ -32,6 +32,38 @@ impl Disambiguator {
         factory: FilterFactory,
         unifier: &mut UnifierConfiguration,
     ) -> std::io::Result<Disambiguator> {
+        Self::load_with_multiwords_ignore_spelling(dir, factory, unifier, false)
+    }
+
+    /// English's `EnglishHybridDisambiguator` ignores the spelling of the
+    /// `multiwords.txt` chunks too (`chunker.setIgnoreSpelling(true)`) and
+    /// allows the first word of a `spelling_global.txt` chunk to be
+    /// capitalized (`getInstance(..., true, true, ...)`), unlike French's.
+    pub fn load_with_multiwords_ignore_spelling(
+        dir: &Path,
+        factory: FilterFactory,
+        unifier: &mut UnifierConfiguration,
+        multiwords_ignore_spelling: bool,
+    ) -> std::io::Result<Disambiguator> {
+        Self::load_with_english_settings(
+            dir,
+            factory,
+            unifier,
+            multiwords_ignore_spelling,
+            multiwords_ignore_spelling,
+        )
+    }
+
+    /// `global_first_capitalized`: English's chunker passes
+    /// `allowFirstCapitalized=true` for `spelling_global.txt`, French's
+    /// `false`.
+    pub fn load_with_english_settings(
+        dir: &Path,
+        factory: FilterFactory,
+        unifier: &mut UnifierConfiguration,
+        multiwords_ignore_spelling: bool,
+        global_first_capitalized: bool,
+    ) -> std::io::Result<Disambiguator> {
         let read = |name: &str| std::fs::read_to_string(dir.join(name));
         let chunker = MultiWordChunker::new(
             &read("multiwords.txt")?,
@@ -39,14 +71,14 @@ impl Disambiguator {
                 allow_first_capitalized: true,
                 allow_all_uppercase: true,
                 default_tag: None,
-                ignore_spelling: false,
+                ignore_spelling: multiwords_ignore_spelling,
                 remove_previous_tags: true,
             },
         );
         let chunker_global = MultiWordChunker::new(
             &read("spelling_global.txt").unwrap_or_default(),
             &ChunkerSettings {
-                allow_first_capitalized: false,
+                allow_first_capitalized: global_first_capitalized,
                 allow_all_uppercase: true,
                 default_tag: Some(TAG_FOR_NOT_ADDING_TAGS),
                 ignore_spelling: true,
@@ -138,7 +170,15 @@ impl Disambiguator {
             let rule = &self.rules[index];
             if let Some(next) = rule.replace_with(&sentence, ctx, false) {
                 if trace {
-                    eprintln!("disambig {}", rule.id);
+                    let before = sentence.non_ws_tokens();
+                    let after = next.non_ws_tokens();
+                    let changed: Vec<String> = before
+                        .iter()
+                        .zip(after.iter())
+                        .filter(|(a, b)| a.readings != b.readings)
+                        .map(|(a, _)| a.token.to_string())
+                        .collect();
+                    eprintln!("disambig {} changed {:?}", rule.id, changed);
                 }
                 let same_words = Arc::ptr_eq(&next.token_offsets, &sentence.token_offsets);
                 sentence = next;

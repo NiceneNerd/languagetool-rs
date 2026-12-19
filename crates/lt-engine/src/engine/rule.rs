@@ -309,6 +309,22 @@ impl TokenRule {
         ctx: &RuleContext,
         unifier: &UnifierConfiguration,
     ) -> Vec<RuleMatch> {
+        self.match_sentence_bounded(rule_index, sentence, ctx, unifier, 0, usize::MAX)
+    }
+
+    /// The same, with the start indices restricted to
+    /// `[min_start_token, max_start_token]` (as
+    /// `PatternRuleMatcher.match(sentence, minStartIndex, maxStartIndex)`
+    /// does for the antipatterns of disambiguation rules).
+    pub fn match_sentence_bounded(
+        &self,
+        rule_index: usize,
+        sentence: &Sentence,
+        ctx: &RuleContext,
+        unifier: &UnifierConfiguration,
+        min_start_token: usize,
+        max_start_token: usize,
+    ) -> Vec<RuleMatch> {
         let tokens: Vec<&Readings> = if self.raw_pos {
             sentence.pre_disambig_non_ws_tokens()
         } else {
@@ -321,7 +337,12 @@ impl TokenRule {
         };
         let mut performer = Performer::new(&self.pattern, &ctx.lang, unifier, true, element_no);
         let mut matches: Vec<RuleMatch> = Vec::new();
-        performer.do_match(sentence, &tokens, !self.raw_pos, &mut |pm| {
+        let starts: Vec<usize> = performer
+            .start_indices(sentence, tokens.len(), !self.raw_pos)
+            .into_iter()
+            .filter(|&start| start >= min_start_token && start <= max_start_token)
+            .collect();
+        performer.do_match_from(&starts, sentence, &tokens, &mut |pm| {
             if let Some(m) = self.create_rule_match(rule_index, &pm, &tokens, sentence, ctx) {
                 matches.push(m);
             }

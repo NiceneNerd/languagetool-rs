@@ -131,7 +131,14 @@ impl DisambigRule {
             let rule_match_to = tokens[pm.last_match_token.min(tokens.len() - 1)].end_pos();
             let matching_tokens = pm.token_positions.iter().filter(|&&p| p != 0).count();
             if self.keep_despite_filter(sentence, tokens, &pm, ctx)
-                && self.keep_by_disambig(sentence, rule_match_from, rule_match_to, ctx)
+                && self.keep_by_disambig(
+                    sentence,
+                    rule_match_from,
+                    rule_match_to,
+                    pm.first_match_token,
+                    pm.last_match_token,
+                    ctx,
+                )
             {
                 drop(view);
                 let work = work.get_or_insert_with(|| Work {
@@ -189,20 +196,44 @@ impl DisambigRule {
         sentence: &Sentence,
         from: usize,
         to: usize,
+        first_match_token: usize,
+        last_match_token: usize,
         ctx: &RuleContext,
     ) -> bool {
         for ap in &self.anti_patterns {
             if ap.rule.pattern.can_be_ignored_for(sentence) {
                 continue;
             }
+            // The antipattern's matches are searched only where they can
+            // overlap the rule's match (`PatternRuleMatcher.match` bounds):
+            // from `first - maxSpan` up to the rule's last token.
+            let max_span = ap.rule.pattern.max_span_tokens;
+            let min_start = if max_span < 0 {
+                0
+            } else {
+                first_match_token.saturating_sub(max_span as usize)
+            };
             for d in ap
                 .rule
-                .match_sentence(usize::MAX, sentence, ctx, &ctx.disambig_unifier)
+                .match_sentence_bounded(
+                    usize::MAX,
+                    sentence,
+                    ctx,
+                    &ctx.disambig_unifier,
+                    min_start,
+                    last_match_token,
+                )
             {
                 if (d.from_pos <= from && d.to_pos >= from)
                     || (d.from_pos <= to && d.to_pos >= to)
                     || (d.from_pos >= from && d.to_pos <= to)
                 {
+                    if std::env::var_os("LT_DEBUG_AP").is_some() {
+                        eprintln!(
+                            "antipattern {} [{}..{}] blocks rule span [{}..{}]",
+                            "?", d.from_pos, d.to_pos, from, to
+                        );
+                    }
                     return false;
                 }
             }

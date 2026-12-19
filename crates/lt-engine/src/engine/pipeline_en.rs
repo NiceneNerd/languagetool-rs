@@ -1,0 +1,136 @@
+//! The English checker: analysis and disambiguation, loaded from
+//! LanguageTool's resource directory (what `JLanguageTool` does for
+//! English). The rule stage (`Checker` with spelling, native rules and
+//! filters) is added as it is ported.
+
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use super::analysis::{Analyzer, SentenceTagger, TokenizerFn};
+use super::chunker_en::EnglishChunker;
+use super::filters::EnglishFilters;
+use super::disambiguator::Disambiguator;
+use super::opennlp::{Chunker, GisModel, PosTagger, TokenizerMe};
+use super::pipeline::MorfologikDictionary;
+use super::pattern::{Lang, WordTagger};
+use super::rule::RuleContext;
+use super::tagger_en::EnglishTagger;
+use super::token::Sentence;
+use super::tokenize_en::EnglishWordTokenizer;
+use super::unifier::UnifierConfiguration;
+use crate::morfologik::Dictionary;
+
+impl WordTagger for EnglishTagger {
+    fn tag_word(&self, word: &str) -> super::token::Readings {
+        EnglishTagger::tag_token(self, word)
+    }
+}
+
+/// The analysis half of the checker: sentences, tokens, tags, chunker,
+/// disambiguation.
+pub struct EnglishAnalysis {
+    pub analyzer: Arc<Analyzer>,
+    pub disambiguator: Arc<Disambiguator>,
+    /// The OpenNLP chunker (`EnglishChunker`), run before disambiguation.
+    pub chunker: Option<Arc<EnglishChunker>>,
+    /// What the disambiguation rules' filters see (the English tagger).
+    pub ctx: RuleContext,
+}
+
+impl EnglishAnalysis {
+    /// `JLanguageTool.analyzeText`: the sentences of `text`, tagged,
+    /// chunked and disambiguated (multiword chunks, then the
+    /// disambiguation XML rules). The `pre_disambig` tokens are the state
+    /// after chunking, as in Java.
+    pub fn analyze(&self, text: &str) -> Vec<Sentence> {
+        let ctx = &self.ctx;
+        self.analyzer.analyze_with(text, |mut raw| {
+            if let Some(chunker) = &self.chunker {
+                chunker.add_chunk_tags(&mut raw.tokens);
+            }
+            let pre = raw.tokens.clone();
+            let Sentence { text, tokens, .. } = raw;
+            self.disambiguator
+                .disambiguate(Sentence::new(text, tokens, pre), ctx)
+        })
+    }
+}
+
+/// The OpenNLP models next to the assets directory: `MODELS/pos.model`,
+/// `token.model`, `chunker.model`, `tags.tagdict`.
+fn load_chunker(dir: &Path) -> io::Result<Option<EnglishChunker>> {
+    let Some(models) = dir.parent().map(|p| p.join("models")) else {
+        return Ok(None);
+    };
+    if !models.join("pos.model").exists() {
+        return Ok(None);
+    }
+    let read_model = |name: &str| -> io::Result<GisModel> {
+        let bytes = std::fs::read(models.join(name))?;
+        GisModel::read(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {e}")))
+    };
+    let pos = Arc::new(read_model("pos.model")?);
+    let token = Arc::new(read_model("token.model")?);
+    let chunk = Arc::new(read_model("chunker.model")?);
+    let tagdict = std::fs::read_to_string(models.join("tags.tagdict"))
+        .ok()
+        .and_then(|xml| super::opennlp::TagDictionary::parse(&xml).ok());
+    // Beam sizes: the manifests carry no `BeamSize`, so the defaults hold
+    // (POSTaggerME: 3, ChunkerME: 10).
+    let tokenizer = TokenizerMe::new(token, true); // useAlphaNumericOptimization=true
+    let pos_tagger = PosTagger::new(pos, 3, tagdict);
+    let chunker = Chunker::new(chunk, 10);
+    Ok(Some(EnglishChunker::new(tokenizer, pos_tagger, chunker)))
+}
+
+/// Load the analysis pipeline from `dir`: `english.dict` + `english.info`
+/// (`english-pos-dict` artifact), `segment.srx` for `en`, `multiwords.txt`,
+/// `spelling_global.txt` and `disambiguation.xml`. The OpenNLP models are
+/// expected in the sibling `models` directory.
+pub fn load_english_analysis(dir: &Path) -> io::Result<EnglishAnalysis> {
+    let dictionary = Arc::new(Dictionary::load(dir.join("english.dict"), dir.join("english.info"))?);
+    let tagger = Arc::new(EnglishTagger::new(
+        Arc::new(MorfologikDictionary(dictionary.clone())),
+        dir,
+    )?);
+    let srx = std::fs::read_to_string(dir.join("segment.srx"))?;
+    let sentence_tokenizer =
+        super::sentences::SrxSentenceTokenizer::new(&srx, "en").map_err(io::Error::other)?;
+    let for_tokenizer = tagger.clone();
+    let word_tokenizer_impl = EnglishWordTokenizer::new(move |word| for_tokenizer.is_tagged(word));
+    let word_tokenizer =
+        TokenizerFn::new(Box::new(move |text| word_tokenizer_impl.tokenize(text)));
+    let analyzer = Arc::new(Analyzer::from_tagger_and_tokenizer(
+        tagger.clone() as Arc<dyn SentenceTagger>,
+        sentence_tokenizer,
+        word_tokenizer,
+    ));
+    let mut unifier = UnifierConfiguration::default();
+    let mut disambig_unifier = UnifierConfiguration::default();
+    let filters = EnglishFilters::new();
+    filters.set_english_tagger(tagger.clone() as Arc<dyn WordTagger>);
+    let factory = |class: &str| filters.filter(class);
+    let disambiguator = Arc::new(Disambiguator::load_with_multiwords_ignore_spelling(
+        dir,
+        &factory,
+        &mut disambig_unifier,
+        true,
+    )?);
+    let ctx = RuleContext {
+        lang: Lang {
+            synthesizer: None,
+            tagger: Some(tagger as Arc<dyn WordTagger>),
+            speller: None,
+        },
+        unifier,
+        disambig_unifier,
+    };
+    let chunker = load_chunker(dir)?.map(Arc::new);
+    Ok(EnglishAnalysis {
+        analyzer,
+        disambiguator,
+        chunker,
+        ctx,
+    })
+}

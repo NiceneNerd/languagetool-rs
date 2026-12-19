@@ -27,10 +27,44 @@ use super::tokenize::FrenchWordTokenizer;
 /// `Language.getIgnoredCharactersRegex()`: `[­]`, the soft hyphen.
 const SOFT_HYPHEN: char = '\u{ad}';
 
-/// Sentence splitting, word tokenizing and tagging for French.
+/// What the analyzer needs of a language's tagger: the readings of one
+/// token. `FrenchTagger` and `EnglishTagger` implement it.
+pub trait SentenceTagger: Send + Sync {
+    fn tag_token(&self, word: &str) -> Readings;
+}
+
+impl SentenceTagger for FrenchTagger {
+    fn tag_token(&self, word: &str) -> Readings {
+        FrenchTagger::tag_token(self, word)
+    }
+}
+
+impl SentenceTagger for super::tagger_en::EnglishTagger {
+    fn tag_token(&self, word: &str) -> Readings {
+        super::tagger_en::EnglishTagger::tag_token(self, word)
+    }
+}
+
+/// A word tokenizer behind the analyzer, so that languages with different
+/// tokenizer algorithms share the pipeline.
+pub struct TokenizerFn {
+    tokenize: Box<dyn Fn(&str) -> Vec<String> + Send + Sync>,
+}
+
+impl TokenizerFn {
+    pub fn new(tokenize: Box<dyn Fn(&str) -> Vec<String> + Send + Sync>) -> TokenizerFn {
+        TokenizerFn { tokenize }
+    }
+
+    pub fn tokenize(&self, text: &str) -> Vec<String> {
+        (self.tokenize)(text)
+    }
+}
+
+/// Sentence splitting, word tokenizing and tagging for a language.
 pub struct Analyzer {
-    tagger: Arc<FrenchTagger>,
-    word_tokenizer: FrenchWordTokenizer,
+    tagger: Arc<dyn SentenceTagger>,
+    word_tokenizer: TokenizerFn,
     sentence_tokenizer: SrxSentenceTokenizer,
 }
 
@@ -50,18 +84,32 @@ impl Analyzer {
         sentence_tokenizer: SrxSentenceTokenizer,
     ) -> Analyzer {
         let for_tokenizer = tagger.clone();
+        let tokenizer = FrenchWordTokenizer::new(move |word| for_tokenizer.is_tagged(word));
         Analyzer {
             tagger,
-            word_tokenizer: FrenchWordTokenizer::new(move |word| for_tokenizer.is_tagged(word)),
+            word_tokenizer: TokenizerFn::new(Box::new(move |text| tokenizer.tokenize(text))),
             sentence_tokenizer,
         }
     }
 
-    pub fn tagger(&self) -> &FrenchTagger {
-        &self.tagger
+    /// A general constructor: any tagger, any word tokenizer.
+    pub fn from_tagger_and_tokenizer(
+        tagger: Arc<dyn SentenceTagger>,
+        sentence_tokenizer: SrxSentenceTokenizer,
+        word_tokenizer: TokenizerFn,
+    ) -> Analyzer {
+        Analyzer {
+            tagger,
+            word_tokenizer,
+            sentence_tokenizer,
+        }
     }
 
-    pub fn word_tokenizer(&self) -> &FrenchWordTokenizer {
+    pub fn tagger(&self) -> &dyn SentenceTagger {
+        &*self.tagger
+    }
+
+    pub fn word_tokenizer(&self) -> &TokenizerFn {
         &self.word_tokenizer
     }
 

@@ -69,6 +69,9 @@ pub struct TokenPattern {
     pub token_hints: Vec<TokenHint>,
     pub anchor_hint: Option<TokenHint>,
     pub min_token_count: usize,
+    /// `getMaxSpanTokens`: the largest token count a match can span, or -1
+    /// when unbounded (used to bound antipattern searches).
+    pub max_span_tokens: i32,
 }
 
 impl TokenPattern {
@@ -136,6 +139,18 @@ impl TokenPattern {
                     .unwrap_or(0) as i64),
             )
         });
+        // `maxSpanTokens`: bounded when no element skips or is unbounded.
+        let mut max_span_tokens: i32 = 0;
+        let mut max_span_bounded = true;
+        for token in &tokens {
+            if max_span_bounded {
+                if token.skip != 0 || token.max_occurrence < 0 {
+                    max_span_bounded = false;
+                } else {
+                    max_span_tokens += token.max_occurrence.max(1);
+                }
+            }
+        }
         TokenPattern {
             tokens,
             test_unification,
@@ -145,6 +160,7 @@ impl TokenPattern {
             token_hints: hints,
             anchor_hint: anchor,
             min_token_count: min_token_count.min(127),
+            max_span_tokens: if max_span_bounded { max_span_tokens } else { -1 },
         }
     }
 
@@ -347,7 +363,19 @@ impl<'r> Performer<'r> {
         use_anchor: bool,
         consumer: &mut dyn FnMut(PatternMatch),
     ) {
-        for i in self.start_indices(sentence, tokens.len(), use_anchor) {
+        let starts = self.start_indices(sentence, tokens.len(), use_anchor);
+        self.do_match_from(&starts, sentence, tokens, consumer);
+    }
+
+    /// `doMatch` over the given start indices.
+    pub fn do_match_from(
+        &mut self,
+        starts: &[usize],
+        sentence: &Sentence,
+        tokens: &[&Readings],
+        consumer: &mut dyn FnMut(PatternMatch),
+    ) {
+        for &i in starts {
             if let Some(m) = self.match_from(i, tokens) {
                 consumer(m);
             }
@@ -401,6 +429,17 @@ impl<'r> Performer<'r> {
                     first_match_token,
                     prev_skip_next,
                 );
+                if std::env::var_os("LT_DEBUG_MATCH").is_some() {
+                    let e = &self.matchers[k].base;
+                    eprintln!(
+                        "  k={k} m={m} tok={:?} elem={:?} pos={:?} and={} chunk={:?} -> {all_elements_match}",
+                        tokens[m as usize].token,
+                        e.text.pattern,
+                        e.pos_tag(),
+                        e.and_group.len(),
+                        e.chunk_tag.as_ref().map(|c| &c.tag),
+                    );
+                }
                 if self.matchers[k].base.min_occurrence() == 0 {
                     let mut found_next = false;
                     for k2 in k + 1..pattern_size {
