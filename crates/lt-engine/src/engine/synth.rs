@@ -16,13 +16,13 @@ use crate::morfologik::{Dictionary, WordData};
 use crate::re;
 
 /// `ManualSynthesizer`: `form<TAB>lemma<TAB>tag` lines.
-struct Manual {
-    forms: HashMap<(String, String), Vec<String>>,
-    tags: Vec<String>,
+pub(crate) struct Manual {
+    pub(crate) forms: HashMap<(String, String), Vec<String>>,
+    pub(crate) tags: Vec<String>,
 }
 
 impl Manual {
-    fn parse(content: &str) -> Manual {
+    pub(crate) fn parse(content: &str) -> Manual {
         let mut forms: HashMap<(String, String), Vec<String>> = HashMap::new();
         let mut tags: Vec<String> = Vec::new();
         for line in content.lines() {
@@ -49,7 +49,7 @@ impl Manual {
         Manual { forms, tags }
     }
 
-    fn lookup(&self, lemma: &str, tag: &str) -> Option<&Vec<String>> {
+    pub(crate) fn lookup(&self, lemma: &str, tag: &str) -> Option<&Vec<String>> {
         self.forms.get(&(lemma.to_string(), tag.to_string()))
     }
 }

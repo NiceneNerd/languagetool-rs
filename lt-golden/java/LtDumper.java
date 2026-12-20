@@ -33,6 +33,13 @@ public final class LtDumper {
       }
       return;
     }
+    if (mode.equals("check-lines")) {
+      for (int i = 2; i < args.length; i++) {
+        String text = Files.readString(Path.of(args[i]), StandardCharsets.UTF_8);
+        out.print(dumpCheckLines(lang, text));
+      }
+      return;
+    }
     StringBuilder sb = new StringBuilder("[");
     for (int i = 2; i < args.length; i++) {
       if (i > 2) {
@@ -64,6 +71,41 @@ public final class LtDumper {
         continue;
       }
       out.append(dumpLine(lt, line, raw)).append('\n');
+    }
+    return out.toString();
+  }
+
+  /** One match-JSON line per input line (one text per line). */
+  private static String dumpCheckLines(Language lang, String text) throws IOException {
+    JLanguageTool lt = new JLanguageTool(lang);
+    StringBuilder out = new StringBuilder();
+    for (String line : text.split("\n", -1)) {
+      if (line.isEmpty()) {
+        continue;
+      }
+      List<RuleMatch> matches = lt.check(line);
+      StringBuilder sb = new StringBuilder("[");
+      for (int i = 0; i < matches.size(); i++) {
+        if (i > 0) {
+          sb.append(',');
+        }
+        RuleMatch m = matches.get(i);
+        sb.append("{\"rule\":").append(esc(m.getRule().getFullId()))
+          .append(",\"from\":").append(m.getFromPos())
+          .append(",\"to\":").append(m.getToPos())
+          .append(",\"message\":").append(esc(m.getMessage()))
+          .append(",\"replacements\":[");
+        List<String> repl = m.getSuggestedReplacements();
+        for (int r = 0; r < repl.size(); r++) {
+          if (r > 0) {
+            sb.append(',');
+          }
+          sb.append(esc(repl.get(r)));
+        }
+        sb.append("]}");
+      }
+      sb.append(']');
+      out.append(sb).append('\n');
     }
     return out.toString();
   }

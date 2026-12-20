@@ -4,7 +4,7 @@
 //! filters) is added as it is ported.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::analysis::{Analyzer, SentenceTagger, TokenizerFn};
@@ -15,6 +15,7 @@ use super::opennlp::{Chunker, GisModel, PosTagger, TokenizerMe};
 use super::pipeline::MorfologikDictionary;
 use super::pattern::{Lang, WordTagger};
 use super::rule::RuleContext;
+use super::synth_en::EnglishSynthesizer;
 use super::tagger_en::EnglishTagger;
 use super::token::Sentence;
 use super::tokenize_en::EnglishWordTokenizer;
@@ -133,4 +134,112 @@ pub fn load_english_analysis(dir: &Path) -> io::Result<EnglishAnalysis> {
         chunker,
         ctx,
     })
+}
+
+// ---------------------------------------------------------------------------
+// The rule stage (grammar.xml, style.xml, native rules, spelling)
+// ---------------------------------------------------------------------------
+
+use super::checker::{CheckRule, Checker};
+use super::xmlrules::GrammarRule;
+use super::xmlrules;
+
+/// The English checker: analysis plus rules (`JLanguageTool` for English).
+pub struct English {
+    pub analyzer: Arc<Analyzer>,
+    pub disambiguator: Arc<Disambiguator>,
+    pub chunker: Option<Arc<EnglishChunker>>,
+    pub checker: Checker,
+}
+
+impl English {
+    /// Load LanguageTool's rule files (with the ported native rules and
+    /// filters; spelling is added as it is ported).
+    pub fn load_rule_files(dir: &Path, rule_files: &[PathBuf]) -> io::Result<English> {
+        let analysis = load_english_analysis(dir)?;
+        let EnglishAnalysis {
+            analyzer,
+            disambiguator,
+            chunker,
+            ctx,
+        } = analysis;
+        let synthesizer = Arc::new(EnglishSynthesizer::load(dir)?);
+        let mut ctx = ctx;
+        ctx.lang.synthesizer = Some(synthesizer as Arc<dyn super::pattern::Synthesizer>);
+        let mut grammar_rules: Vec<GrammarRule> = Vec::new();
+        let filters = EnglishFilters::new();
+        let tagger = ctx
+            .lang
+            .tagger
+            .clone()
+            .expect("English tagger in the context");
+        filters.set_english_tagger(tagger);
+        let factory = |class: &str| filters.filter(class);
+        for path in rule_files {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("rules.xml");
+            let style = name.contains("style");
+            let xml = std::fs::read_to_string(path)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            let mut unifier = UnifierConfiguration::default();
+            grammar_rules.extend(xmlrules::load_grammar(
+                &xml,
+                name,
+                style,
+                &factory,
+                &mut unifier,
+            ));
+        }
+        let mut rules: Vec<CheckRule> = Vec::new();
+        rules.extend(grammar_rules.into_iter().map(|r| match r {
+            GrammarRule::Pattern(p) => CheckRule::Pattern(p),
+            GrammarRule::Regex(r) => CheckRule::Regex(r),
+        }));
+        let checker = Checker::new(rules, ctx);
+        Ok(English {
+            analyzer,
+            disambiguator,
+            chunker,
+            checker,
+        })
+    }
+
+    /// `JLanguageTool.analyzeText`.
+    pub fn analyze(&self, text: &str) -> Vec<Sentence> {
+        let ctx = &self.checker.ctx;
+        self.analyzer.analyze_with(text, |mut raw| {
+            if let Some(chunker) = &self.chunker {
+                chunker.add_chunk_tags(&mut raw.tokens);
+            }
+            let pre = raw.tokens.clone();
+            let Sentence { text, tokens, .. } = raw;
+            self.disambiguator
+                .disambiguate(Sentence::new(text, tokens, pre), ctx)
+        })
+    }
+
+    /// `JLanguageTool.check` for one text.
+    pub fn check(&self, text: &str) -> Vec<super::checker::Found> {
+        let ctx = &self.checker.ctx;
+        let sentences = self.analyzer.analyze_with(text, |mut raw| {
+            if let Some(chunker) = &self.chunker {
+                chunker.add_chunk_tags(&mut raw.tokens);
+            }
+            let pre = raw.tokens.clone();
+            let Sentence { text, tokens, .. } = raw;
+            self.disambiguator
+                .disambiguate(Sentence::new(text, tokens, pre), ctx)
+        });
+        self.checker.check(&sentences)
+    }
+}
+
+/// LanguageTool alone: its rule files, without this project's rules.
+pub fn load_english_lt(dir: &Path) -> io::Result<English> {
+    English::load_rule_files(
+        dir,
+        &[dir.join("grammar.xml"), dir.join("style.xml")],
+    )
 }

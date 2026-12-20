@@ -65,6 +65,7 @@ fn is_name_char(c: u8) -> bool {
 
 impl<'a> Parser<'a> {
     pub fn new(src: &'a str) -> Parser<'a> {
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
         let mut p = Parser {
             src,
             bytes: src.as_bytes(),
@@ -196,6 +197,11 @@ impl<'a> Parser<'a> {
     }
 
     /// Decode entity references in a string (named + numeric).
+    /// How many DOCTYPE entities were collected (diagnostics).
+    pub fn entity_count(&self) -> usize {
+        self.entities.len()
+    }
+
     pub fn decode_entities(&self, s: &str) -> String {
         let mut out = String::with_capacity(s.len());
         let b = s.as_bytes();

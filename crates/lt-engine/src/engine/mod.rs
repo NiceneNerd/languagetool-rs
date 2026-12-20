@@ -35,6 +35,7 @@ pub mod soros;
 pub mod spelling;
 pub mod strtools;
 pub mod synth;
+pub mod synth_en;
 pub mod tagger;
 pub mod tagger_en;
 pub mod token;
