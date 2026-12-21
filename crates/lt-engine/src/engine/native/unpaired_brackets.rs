@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::token::Sentence;
-use super::{full_text, java_trim, messages, rule_info, rule_match, PUNCTUATION};
+use super::{full_text, java_trim, messages, rule_info, rule_match, PUNCTUATION, PUNCTUATION_EN};
 use crate::re::{self, Flags, Regex};
 
 /// `NUMERALS_EN`: what may stand before a closing parenthesis in a list
@@ -18,6 +18,7 @@ const PUNCTUATION_RE: &str = "[\\p{Punct}…–—]";
 const PUNCTUATION_NO_DOT: &str = "[ldmnstLDMNST]'|[–—\\p{Punct}&&[^.]]";
 
 pub struct GenericUnpairedBracketsRule {
+    en: bool,
     info: RuleInfo,
     start_symbols: Vec<String>,
     end_symbols: Vec<String>,
@@ -48,6 +49,22 @@ struct Locator<'a> {
 
 impl GenericUnpairedBracketsRule {
     pub fn new(start_symbols: &[&str], end_symbols: &[&str]) -> GenericUnpairedBracketsRule {
+        Self::with_lang(start_symbols, end_symbols, false)
+    }
+
+    /// The English wording (MessagesBundle_en).
+    pub fn new_en(start_symbols: &[&str], end_symbols: &[&str]) -> GenericUnpairedBracketsRule {
+        Self::with_lang(start_symbols, end_symbols, true)
+    }
+
+    /// `EnglishUnpairedBracketsRule`: its own rule id, English wording.
+    pub fn new_en_brackets(start_symbols: &[&str], end_symbols: &[&str]) -> GenericUnpairedBracketsRule {
+        let mut rule = Self::with_lang(start_symbols, end_symbols, true);
+        rule.info.id = "EN_UNPAIRED_BRACKETS".to_string();
+        rule
+    }
+
+    pub fn with_lang(start_symbols: &[&str], end_symbols: &[&str], en: bool) -> GenericUnpairedBracketsRule {
         assert_eq!(
             start_symbols.len(),
             end_symbols.len(),
@@ -55,10 +72,11 @@ impl GenericUnpairedBracketsRule {
         );
         let pattern = |src: &str| re::compile(src, Flags::default()).expect("valid pattern");
         GenericUnpairedBracketsRule {
+            en,
             info: rule_info(
                 "UNPAIRED_BRACKETS",
-                messages::DESC_UNPAIRED_BRACKETS,
-                &PUNCTUATION,
+                if en { messages::DESC_UNPAIRED_BRACKETS_EN } else { messages::DESC_UNPAIRED_BRACKETS },
+                &PUNCTUATION_EN,
                 "typographical",
             ),
             start_symbols: start_symbols.iter().map(|s| s.to_string()).collect(),
@@ -238,7 +256,8 @@ impl GenericUnpairedBracketsRule {
             Some(index) => &self.end_symbols[index],
             None => &self.start_symbols[self.end_index(loc.symbol)?],
         };
-        let message = messages::UNPAIRED_BRACKETS.replace("{0}", other);
+        let message = if self.en { messages::UNPAIRED_BRACKETS_EN } else { messages::UNPAIRED_BRACKETS }
+            .replace("{0}", other);
         let end_pos = loc.start_pos + loc.symbol.len();
         if end_pos < text.len() && loc.symbol == ")" {
             // "b) item" after a line break, "a) item" at the start of the

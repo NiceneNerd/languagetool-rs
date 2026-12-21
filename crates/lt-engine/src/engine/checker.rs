@@ -161,6 +161,7 @@ impl RuleIndex {
     }
 
     /// Positions in `sentence_rules` of the rules worth trying, in order.
+
     fn candidates(&self, sentence: &Sentence, n_rules: usize) -> Vec<u32> {
         let mut wanted = vec![false; n_rules];
         for &p in &self.unhinted {
@@ -199,12 +200,21 @@ pub fn is_active_by_default(info: &RuleInfo) -> bool {
 }
 
 impl Checker {
+    /// Diagnostics: the candidate sentence rules of one sentence.
+    pub fn candidates_pub(&self, sentence: &Sentence) -> Vec<u32> {
+        self.index
+            .candidates(sentence, self.sentence_rules.len())
+            .into_iter()
+            .map(|p| self.sentence_rules[p as usize] as u32)
+            .collect()
+    }
+
     /// `rules` in LanguageTool's order: native rules, then the rule files.
     /// The rules LanguageTool runs at its default level are active.
     pub fn new(rules: Vec<CheckRule>, ctx: RuleContext) -> Checker {
         let priority: Vec<i32> = rules
             .iter()
-            .map(|r| french::rule_priority(r.info()))
+            .map(|r| crate::engine::english_prio::rule_priority(r.info()))
             .collect();
         let picky: Vec<bool> = rules
             .iter()
@@ -515,6 +525,23 @@ impl Checker {
             if self.picky[p.rule] {
                 previous += NEGATIVE_CONSTANT;
             }
+            // If both matches only change punctuation, prefer the rule that
+            // participates in "correct all errors at once".
+            let current_punct_only = is_punctuation_only_change(&m);
+            let prev_punct_only = is_punctuation_only_change(&p);
+            if current_punct_only && prev_punct_only {
+                let current_all_at_once = is_included_in_errors_corrected_all_at_once(self.info(m.rule).id.as_str());
+                let prev_all_at_once = is_included_in_errors_corrected_all_at_once(self.info(p.rule).id.as_str());
+                if current_all_at_once != prev_all_at_once {
+                    if current_all_at_once {
+                        if current < previous {
+                            current = previous + 1;
+                        }
+                    } else if previous < current {
+                        previous = current + 1;
+                    }
+                }
+            }
             if current == previous {
                 current = (m.to - m.from) as i64;
                 previous = (p.to - p.from) as i64;
@@ -540,4 +567,48 @@ fn java_split_space(s: &str) -> Vec<&str> {
         parts.pop();
     }
     parts
+}
+
+/// `CleanOverlappingFilter.isPunctuationOnlyChange`: the first suggestion
+/// differs from the error only in non-letter characters.
+fn is_punctuation_only_change(m: &Found) -> bool {
+    let Some(replacement) = m.suggestions.first() else {
+        return false;
+    };
+    let original = &m.original;
+    if original.is_empty() || replacement == original {
+        return false;
+    }
+    let keep = |s: &str| -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect()
+    };
+    // Java's Character.isLetterOrDigit covers all scripts; the ASCII filter
+    // is what the English rule set needs in practice.
+    let normalized_original: String = original.chars().filter(|c| c.is_alphanumeric()).collect();
+    let normalized_replacement: String = replacement.chars().filter(|c| c.is_alphanumeric()).collect();
+    normalized_original == normalized_replacement
+}
+
+/// `Rule.isIncludedInErrorsCorrectedAllAtOnce`.
+fn is_included_in_errors_corrected_all_at_once(rule_id: &str) -> bool {
+    const ERRORS_CORRECTED_ALL_AT_ONCE: [&str; 15] = [
+        "FALSCHES_ANFUEHRUNGSZEICHEN",
+        "TYPOGRAFISCHE_ANFUEHRUNGSZEICHEN",
+        "TYPOGRAFISCHE_ANFUEHRUNGSZEICHEN_CH",
+        "TYPOGRAFISCHE_ANFUEHRUNGSZEICHEN_2",
+        "TYPOGRAFISCHE_APOSTROPHE",
+        "EN_QUOTES",
+        "WRONG_APOSTROPHE",
+        "PARAGRAF_LEERZEICHEN",
+        "CONSISTENCYRULE_JE_F",
+        "CONSISTENCYRULE_JE_M",
+        "COMILLAS_TIPOGRAFICAS",
+        "COMETES_TIPOGRAFIQUES",
+        "TYPOGRAFISCHE_AANHALINGSTEKENS",
+        "PT_SMART_QUOTES",
+        "GL_SMART_QUOTES",
+    ];
+    ERRORS_CORRECTED_ALL_AT_ONCE.contains(&rule_id)
 }

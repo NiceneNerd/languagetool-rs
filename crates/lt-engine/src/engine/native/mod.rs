@@ -20,6 +20,8 @@ use super::rule::{RuleInfo, RuleMatch};
 use super::token::Sentence;
 
 pub mod antipattern;
+pub mod avs_an;
+pub mod unpaired_quotes;
 pub mod comma_whitespace;
 pub mod compound;
 pub mod double_punctuation;
@@ -91,6 +93,75 @@ pub fn french_native_rules(
     Ok(rules)
 }
 
+
+/// The Java-coded rules of English, in LanguageTool's order
+/// (`English.getRelevantRules` + `AmericanEnglish.getRelevantRules`).
+/// The rules below are the ones already ported; spelling and the remaining
+/// English-specific rules are added as they are ported.
+///
+/// `assets` is LanguageTool's English resource directory (`compounds.txt`,
+/// `replace.txt`, `replace_custom.txt`, `en-US/replace.txt`).
+pub fn english_native_rules(assets: &Path) -> io::Result<Vec<Box<dyn NativeRule>>> {
+    let read = |name: &str| std::fs::read_to_string(assets.join(name));
+    let read_optional = |name: &str| match std::fs::read_to_string(assets.join(name)) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e),
+    };
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+
+    let mut rules: Vec<Box<dyn NativeRule>> = Vec::new();
+    rules.push(Box::new(comma_whitespace::CommaWhitespaceRule::new_en(
+        false,
+    )));
+    rules.push(Box::new(double_punctuation::DoublePunctuationRule::new_en()));
+    rules.push(Box::new(
+        unpaired_brackets::GenericUnpairedBracketsRule::new_en_brackets(
+            &["[", "(", "{"],
+            &["]", ")", "}"],
+        ),
+    ));
+    rules.push(Box::new(
+        uppercase_sentence_start::UppercaseSentenceStartRule::new_en(),
+    ));
+    rules.push(Box::new(multiple_whitespace::MultipleWhitespaceRule::new_en()));
+    rules.push(Box::new(sentence_whitespace::SentenceWhitespaceRule::new_en(
+        2,
+    )));
+    rules.push(Box::new(long_sentence::LongSentenceRule::new(40)));
+    rules.push(Box::new(long_paragraph::LongParagraphRule::new()));
+    rules.push(Box::new(unpaired_quotes::GenericUnpairedQuotesRule::english()));
+    rules.push(Box::new(avs_an::AvsAnRule::new(assets)?));
+    let (compound, ids) =
+        compound::CompoundRule::english(&read("compounds.txt")?).map_err(invalid)?;
+    rules.push(Box::new(compound));
+    rules.extend(ids.into_iter().map(|r| Box::new(r) as Box<dyn NativeRule>));
+    let (replace, ids) = simple_replace::SimpleReplaceRule::new_specific(
+        "EN_SIMPLE_REPLACE",
+        "Check for wrong words/phrases: $match",
+        "Wrong word",
+        &TYPOS,
+        "misspelling",
+        &[&read("replace.txt")?, &read_optional("replace_custom.txt")?],
+    )
+    .map_err(invalid)?;
+    rules.push(Box::new(replace));
+    rules.extend(ids.into_iter().map(|r| Box::new(r) as Box<dyn NativeRule>));
+    // AmericanEnglish: `AmericanReplaceRule("/en/en-US/replace.txt")`.
+    let (replace, ids) = simple_replace::SimpleReplaceRule::new_specific(
+        "EN_US_SIMPLE_REPLACE",
+        "Check for wrong words/phrases: $match",
+        "Wrong word",
+        &TYPOS,
+        "locale-violation",
+        &[&read("en-US/replace.txt")?],
+    )
+    .map_err(invalid)?;
+    rules.push(Box::new(replace));
+    rules.extend(ids.into_iter().map(|r| Box::new(r) as Box<dyn NativeRule>));
+    Ok(rules)
+}
+
 /// A rule category (`Categories`), with its French name.
 pub(crate) struct Category {
     pub id: &'static str,
@@ -100,6 +171,22 @@ pub(crate) struct Category {
 pub(crate) const CASING: Category = Category {
     id: "CASING",
     name: messages::CATEGORY_CASE,
+};
+pub(crate) const CASING_EN: Category = Category {
+    id: "CASING",
+    name: messages::CATEGORY_CASE_EN,
+};
+pub(crate) const TYPOS_EN: Category = Category {
+    id: "TYPO",
+    name: messages::CATEGORY_TYPO_EN,
+};
+pub(crate) const PUNCTUATION_EN: Category = Category {
+    id: "PUNCTUATION",
+    name: messages::CATEGORY_PUNCTUATION_EN,
+};
+pub(crate) const TYPOGRAPHY_EN: Category = Category {
+    id: "TYPOGRAPHY",
+    name: messages::CATEGORY_TYPOGRAPHY_EN,
 };
 pub(crate) const TYPOS: Category = Category {
     id: "TYPOS",

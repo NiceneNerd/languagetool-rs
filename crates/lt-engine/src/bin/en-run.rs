@@ -63,8 +63,8 @@ fn main() {
                     parts.push(format!(
                         "{{\"rule\":\"{}\",\"from\":{},\"to\":{},\"message\":\"{}\",\"replacements\":[{}]}}",
                         lt_engine::api::json_escape(&info.full_id()),
-                        f.from_byte,
-                        f.to_byte,
+                        f.from,
+                        f.to,
                         lt_engine::api::json_escape(&f.message),
                         f.suggestions
                             .iter()

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use super::analysis::{Analyzer, SentenceTagger, TokenizerFn};
 use super::chunker_en::EnglishChunker;
 use super::filters::EnglishFilters;
+use super::native;
 use super::disambiguator::Disambiguator;
 use super::opennlp::{Chunker, GisModel, PosTagger, TokenizerMe};
 use super::pipeline::MorfologikDictionary;
@@ -193,6 +194,8 @@ impl English {
             ));
         }
         let mut rules: Vec<CheckRule> = Vec::new();
+        let native_rules = native::english_native_rules(dir)?;
+        rules.extend(native_rules.into_iter().map(CheckRule::Native));
         rules.extend(grammar_rules.into_iter().map(|r| match r {
             GrammarRule::Pattern(p) => CheckRule::Pattern(p),
             GrammarRule::Regex(r) => CheckRule::Regex(r),

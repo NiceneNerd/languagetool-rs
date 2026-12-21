@@ -7,12 +7,13 @@ use std::sync::Arc;
 use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::token::{Readings, Sentence};
-use super::{is_java_digit, messages, rule_info, rule_match, TYPOGRAPHY};
+use super::{is_java_digit, messages, rule_info, rule_match, TYPOGRAPHY, TYPOGRAPHY_EN};
 use crate::re::{self, Flags, Regex};
 
 const COMMA: &str = ",";
 
 pub struct CommaWhitespaceRule {
+    en: bool,
     info: RuleInfo,
     /// Also report spaces on both sides of a quote (off for French).
     quotes_whitespace_check: bool,
@@ -21,11 +22,26 @@ pub struct CommaWhitespaceRule {
 
 impl CommaWhitespaceRule {
     pub fn new(quotes_whitespace_check: bool) -> CommaWhitespaceRule {
+        Self::with_lang(quotes_whitespace_check, false)
+    }
+
+    /// The English wording (MessagesBundle_en).
+    pub fn new_en(quotes_whitespace_check: bool) -> CommaWhitespaceRule {
+        Self::with_lang(quotes_whitespace_check, true)
+    }
+
+    pub fn with_lang(quotes_whitespace_check: bool, en: bool) -> CommaWhitespaceRule {
+        let (desc, category) = if en {
+            (messages::DESC_COMMA_WHITESPACE_EN, &TYPOGRAPHY_EN)
+        } else {
+            (messages::DESC_COMMA_WHITESPACE, &TYPOGRAPHY)
+        };
         CommaWhitespaceRule {
+            en,
             info: rule_info(
                 "COMMA_PARENTHESIS_WHITESPACE",
-                messages::DESC_COMMA_WHITESPACE,
-                &TYPOGRAPHY,
+                desc,
+                category,
                 "whitespace",
             ),
             quotes_whitespace_check,
@@ -34,6 +50,15 @@ impl CommaWhitespaceRule {
                 Flags::default(),
             )
             .expect("valid pattern"),
+        }
+    }
+
+    /// The message in the rule's language.
+    fn msg<'a>(&self, fr: &'a str, en: &'a str) -> &'a str {
+        if self.en {
+            en
+        } else {
+            fr
         }
     }
 
@@ -114,7 +139,7 @@ impl NativeRule for CommaWhitespaceRule {
                     && token == " "
                     && &*tokens[i + 1].token == "]";
                 if !is_exception {
-                    msg = Some(messages::NO_SPACE_AFTER);
+                    msg = Some(self.msg(messages::NO_SPACE_AFTER, messages::NO_SPACE_AFTER_EN));
                     suggestion = prev_token.to_string();
                 }
             } else if is_whitespace
@@ -122,7 +147,7 @@ impl NativeRule for CommaWhitespaceRule {
                 && self.quotes_whitespace_check
                 && prev_prev_token == " "
             {
-                msg = Some(messages::NO_SPACE_AROUND_QUOTES);
+                msg = Some(self.msg(messages::NO_SPACE_AROUND_QUOTES, messages::NO_SPACE_AROUND_QUOTES_EN));
                 suggestion = prev_token.to_string();
                 two_suggestions = true;
             } else if !is_whitespace
@@ -133,17 +158,17 @@ impl NativeRule for CommaWhitespaceRule {
                 && !contains_digit(token)
                 && prev_prev_token != ","
             {
-                msg = Some(messages::MISSING_SPACE_AFTER_COMMA);
+                msg = Some(self.msg(messages::MISSING_SPACE_AFTER_COMMA, messages::MISSING_SPACE_AFTER_COMMA_EN));
                 suggestion = format!("{COMMA} {token}");
             } else if prev_white {
                 if token.starts_with(')') {
                     let is_exception = token == "]" && prev_token == " " && prev_prev_token == "[";
                     if !is_exception {
-                        msg = Some(messages::NO_SPACE_BEFORE);
+                        msg = Some(self.msg(messages::NO_SPACE_BEFORE, messages::NO_SPACE_BEFORE_EN));
                         suggestion = token.to_string();
                     }
                 } else if token == COMMA {
-                    msg = Some(messages::SPACE_AFTER_COMMA);
+                    msg = Some(self.msg(messages::SPACE_AFTER_COMMA, messages::SPACE_AFTER_COMMA_EN));
                     suggestion = COMMA.to_string();
                     if i + 1 < tokens.len() && &*tokens[i + 1].token == COMMA {
                         msg = None;
@@ -156,7 +181,7 @@ impl NativeRule for CommaWhitespaceRule {
                     && !self.is_file_extension(tokens, i + 1)
                     && !is_proper_noun(&tokens[i])
                 {
-                    msg = Some(messages::NO_SPACE_BEFORE_DOT);
+                    msg = Some(self.msg(messages::NO_SPACE_BEFORE_DOT, messages::NO_SPACE_BEFORE_DOT_EN));
                     suggestion = ".".to_string();
                     // " .5", " ..", " ./path"
                     let before_number_or_dot =

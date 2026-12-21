@@ -9,15 +9,26 @@ use super::{messages, prev_char_start, rule_info, rule_match, PUNCTUATION};
 const COMMA: &str = ",";
 
 pub struct DoublePunctuationRule {
+    en: bool,
     info: RuleInfo,
 }
 
 impl DoublePunctuationRule {
     pub fn new() -> DoublePunctuationRule {
+        Self::with_lang(false)
+    }
+
+    /// The English wording (MessagesBundle_en).
+    pub fn new_en() -> DoublePunctuationRule {
+        Self::with_lang(true)
+    }
+
+    pub fn with_lang(en: bool) -> DoublePunctuationRule {
         DoublePunctuationRule {
+            en,
             info: rule_info(
                 "DOUBLE_PUNCTUATION",
-                messages::DESC_DOUBLE_PUNCT,
+                if en { messages::DESC_DOUBLE_PUNCT_EN } else { messages::DESC_DOUBLE_PUNCT },
                 &PUNCTUATION,
                 "typographical",
             ),
@@ -79,8 +90,8 @@ impl NativeRule for DoublePunctuationRule {
                     rule,
                     prev_char_start(text, start_pos),
                     start_pos + 1,
-                    messages::TWO_DOTS,
-                    messages::DOUBLE_DOTS_SHORT,
+                    if self.en { messages::TWO_DOTS_EN } else { messages::TWO_DOTS },
+                    if self.en { messages::DOUBLE_DOTS_SHORT_EN } else { messages::DOUBLE_DOTS_SHORT },
                     suggestions,
                 ));
                 dot_count = 0;
@@ -90,8 +101,8 @@ impl NativeRule for DoublePunctuationRule {
                     rule,
                     prev_char_start(text, start_pos),
                     start_pos + 1,
-                    messages::TWO_COMMAS,
-                    messages::DOUBLE_COMMAS_SHORT,
+                    if self.en { messages::TWO_COMMAS_EN } else { messages::TWO_COMMAS },
+                    if self.en { messages::DOUBLE_COMMAS_SHORT_EN } else { messages::DOUBLE_COMMAS_SHORT },
                     suggestions,
                 ));
                 comma_count = 0;

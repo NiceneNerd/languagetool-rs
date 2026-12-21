@@ -18,7 +18,8 @@ use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::strtools;
 use super::super::token::{Sentence, SENTENCE_START};
 use super::{
-    java_split, java_trim, rule_info, rule_match, to_id, SpecificIdRule, SpecificIds, TYPOS,
+    java_split, java_trim, rule_info, rule_match, to_id, Category, SpecificIdRule, SpecificIds,
+    TYPOS,
 };
 
 pub struct SimpleReplaceRule {
@@ -67,6 +68,38 @@ fn load_words(
 }
 
 impl SimpleReplaceRule {
+    /// A rule over `files` reported under `id` (e.g. `EN_SIMPLE_REPLACE`),
+    /// one [`SpecificIdRule`] per wrong word, `$match` in the description.
+    pub fn new_specific(
+        id: &str,
+        description: &str,
+        short_message: &str,
+        category: &'static Category,
+        issue_type: &str,
+        files: &[&str],
+    ) -> Result<(SimpleReplaceRule, Vec<SpecificIdRule>), String> {
+        let mut wrong_words = HashMap::new();
+        let mut order = Vec::new();
+        for text in files {
+            load_words(text, &mut wrong_words, &mut order)?;
+        }
+        let info = rule_info(id, description, category, issue_type);
+        let keys = order.into_iter().map(|word| {
+            let sid = to_id(&format!("{}_{}", id, word));
+            let desc = format!("{}: {}", description.replace(": $match", ""), word);
+            (word, sid, desc)
+        });
+        let (ids, rules) = SpecificIds::new(keys, &info);
+        Ok((
+            SimpleReplaceRule {
+                info,
+                wrong_words,
+                ids,
+            },
+            rules,
+        ))
+    }
+
     /// The French rule (`FR_SIMPLE_REPLACE_SIMPLE`) over the texts of
     /// `replace.txt` and `replace_custom.txt`, and the rules its matches are
     /// reported under.

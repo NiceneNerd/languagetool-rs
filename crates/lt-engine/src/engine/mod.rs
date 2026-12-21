@@ -24,6 +24,7 @@ pub mod french;
 pub mod fx;
 pub mod json;
 pub mod native;
+pub mod english_prio;
 pub mod opennlp;
 pub mod pattern;
 pub mod performer;

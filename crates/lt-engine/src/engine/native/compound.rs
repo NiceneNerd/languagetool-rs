@@ -124,6 +124,37 @@ struct Queued<'a> {
 }
 
 impl CompoundRule {
+    /// The English rule (`EN_COMPOUNDS`) over the text of `compounds.txt`,
+    /// and the rules its matches are reported under.
+    pub fn english(compounds: &str) -> Result<(CompoundRule, Vec<SpecificIdRule>), String> {
+        let data = CompoundRuleData::parse(compounds)?;
+        let info = rule_info(
+            "EN_COMPOUNDS",
+            "Hyphenated words: $match",
+            &MISC,
+            "misspelling",
+        );
+        let keys = data.entries.iter().map(|compound| {
+            (
+                compound.clone(),
+                to_id(&format!("{}_{}", info.id, compound)),
+                info.description.replace("$match", compound),
+            )
+        });
+        let (ids, rules) = SpecificIds::new(keys, &info);
+        let rule = CompoundRule {
+            info,
+            data,
+            ids,
+            with_hyphen_message: "This word is normally spelled with a hyphen.",
+            without_hyphen_message: "This word is normally spelled as one.",
+            with_or_without_hyphen_message: "This expression is normally spelled as one or with a hyphen.",
+            short_message: "Compound",
+            sentence_starts_with_upper_case: true,
+        };
+        Ok((rule, rules))
+    }
+
     /// The French rule (`FR_COMPOUNDS`) over the text of `compounds.txt`,
     /// and the rules its matches are reported under.
     pub fn french(compounds: &str) -> Result<(CompoundRule, Vec<SpecificIdRule>), String> {

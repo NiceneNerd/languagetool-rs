@@ -7,15 +7,26 @@ use super::super::token::{Readings, Sentence};
 use super::{messages, rule_info, rule_match, TYPOGRAPHY};
 
 pub struct MultipleWhitespaceRule {
+    en: bool,
     info: RuleInfo,
 }
 
 impl MultipleWhitespaceRule {
     pub fn new() -> MultipleWhitespaceRule {
+        Self::with_lang(false)
+    }
+
+    /// The English wording (MessagesBundle_en).
+    pub fn new_en() -> MultipleWhitespaceRule {
+        Self::with_lang(true)
+    }
+
+    pub fn with_lang(en: bool) -> MultipleWhitespaceRule {
         MultipleWhitespaceRule {
+            en,
             info: rule_info(
                 "WHITESPACE_RULE",
-                messages::DESC_WHITESPACEREPETITION,
+                if en { messages::DESC_WHITESPACEREPETITION_EN } else { messages::DESC_WHITESPACEREPETITION },
                 &TYPOGRAPHY,
                 "whitespace",
             ),
@@ -74,7 +85,7 @@ impl NativeRule for MultipleWhitespaceRule {
                             rule,
                             pos + tokens[first].start_pos,
                             pos + tokens[i].end_pos(),
-                            messages::WHITESPACE_REPETITION,
+                            if self.en { messages::WHITESPACE_REPETITION_EN } else { messages::WHITESPACE_REPETITION },
                             "",
                             vec![tokens[first].token.to_string()],
                         ));

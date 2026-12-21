@@ -43,3 +43,32 @@ pub const CATEGORY_TYPOGRAPHY: &str = "Typographie";
 pub const CATEGORY_STYLE: &str = "Style";
 /// (The key is misspelt in LanguageTool.)
 pub const CATEOGRY_REPETITIONS_STYLE: &str = "Répétitions (Style)";
+
+// The English messages (MessagesBundle_en.properties).
+pub const DESC_COMMA_WHITESPACE_EN: &str =
+    "Use of whitespace before comma and before/after parentheses";
+pub const NO_SPACE_AFTER_EN: &str = "Don't put a space after the opening parenthesis.";
+pub const NO_SPACE_AROUND_QUOTES_EN: &str = "Don't put a space on both sides of a quote symbol.";
+pub const MISSING_SPACE_AFTER_COMMA_EN: &str = "Put a space after the comma.";
+pub const NO_SPACE_BEFORE_EN: &str = "Don't put a space before the closing parenthesis.";
+pub const SPACE_AFTER_COMMA_EN: &str =
+    "Put a space after the comma, but not before the comma.";
+pub const NO_SPACE_BEFORE_DOT_EN: &str = "Don't put a space before the period.";
+pub const DESC_DOUBLE_PUNCT_EN: &str = "Use of two consecutive dots or commas";
+pub const DOUBLE_DOTS_SHORT_EN: &str = "Two consecutive dots";
+pub const DOUBLE_COMMAS_SHORT_EN: &str = "Two consecutive commas";
+pub const TWO_DOTS_EN: &str = "Two consecutive dots";
+pub const TWO_COMMAS_EN: &str = "Two consecutive commas";
+pub const DESC_UNPAIRED_BRACKETS_EN: &str = "Unpaired brackets or quotes";
+pub const UNPAIRED_BRACKETS_EN: &str = "Unpaired symbol: ''{0}'' seems to be missing";
+pub const DESC_UPPERCASE_SENTENCE_EN: &str =
+    "Checks that a sentence starts with an uppercase letter";
+pub const INCORRECT_CASE_EN: &str = "This sentence does not start with an uppercase letter.";
+pub const CATEGORY_CASE_EN: &str = "Capitalization";
+pub const DESC_WHITESPACEREPETITION_EN: &str = "Whitespace repetition (bad formatting)";
+pub const WHITESPACE_REPETITION_EN: &str = "Possible typo: you repeated a whitespace";
+pub const MISSING_SPACE_BETWEEN_SENTENCES_EN: &str = "Missing space between sentences";
+pub const CATEGORY_TYPO_EN: &str = "Possible Typo";
+pub const CATEGORY_PUNCTUATION_EN: &str = "Punctuation";
+pub const CATEGORY_TYPOGRAPHY_EN: &str = "Typography";
+pub const ADD_SPACE_BETWEEN_SENTENCES_EN: &str = "Add a space between sentences.";

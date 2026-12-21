@@ -7,13 +7,33 @@ use super::super::token::{Readings, Sentence};
 use super::{messages, rule_info, rule_match, TYPOGRAPHY};
 
 pub struct SentenceWhitespaceRule {
+    en: bool,
     info: RuleInfo,
     max_spaces_between_sentences: usize,
 }
 
 impl SentenceWhitespaceRule {
+    /// The English wording (MessagesBundle_en).
+    pub fn new_en(max_spaces_between_sentences: usize) -> SentenceWhitespaceRule {
+        Self::with_lang(max_spaces_between_sentences, true)
+    }
+
+    pub fn with_lang(max_spaces_between_sentences: usize, en: bool) -> SentenceWhitespaceRule {
+        SentenceWhitespaceRule {
+            en,
+            info: rule_info(
+                "SENTENCE_WHITESPACE",
+                if en { messages::MISSING_SPACE_BETWEEN_SENTENCES_EN } else { messages::MISSING_SPACE_BETWEEN_SENTENCES },
+                &TYPOGRAPHY,
+                "whitespace",
+            ),
+            max_spaces_between_sentences,
+        }
+    }
+
     pub fn new(max_spaces_between_sentences: usize) -> SentenceWhitespaceRule {
         SentenceWhitespaceRule {
+            en: false,
             info: rule_info(
                 "SENTENCE_WHITESPACE",
                 messages::MISSING_SPACE_BETWEEN_SENTENCES,
@@ -55,7 +75,7 @@ impl SentenceWhitespaceRule {
                         rule,
                         pos + tokens[first].start_pos,
                         pos + tokens[last].end_pos(),
-                        messages::WHITESPACE_REPETITION,
+                        if self.en { messages::WHITESPACE_REPETITION_EN } else { messages::WHITESPACE_REPETITION },
                         "",
                         vec![" ".to_string()],
                     ));
@@ -153,7 +173,7 @@ impl NativeRule for SentenceWhitespaceRule {
                         rule,
                         pos - prev_ending_whitespace.len(),
                         pos + leading,
-                        messages::WHITESPACE_REPETITION,
+                        if self.en { messages::WHITESPACE_REPETITION_EN } else { messages::WHITESPACE_REPETITION },
                         "",
                         vec![" ".to_string()],
                     ));
@@ -163,7 +183,7 @@ impl NativeRule for SentenceWhitespaceRule {
                         rule,
                         pos,
                         pos + first_token.len(),
-                        messages::ADD_SPACE_BETWEEN_SENTENCES,
+                        if self.en { messages::ADD_SPACE_BETWEEN_SENTENCES_EN } else { messages::ADD_SPACE_BETWEEN_SENTENCES },
                         "",
                         vec![format!(" {first_token}")],
                     ));

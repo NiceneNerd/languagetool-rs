@@ -8,7 +8,7 @@ use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::strtools;
 use super::super::token::Sentence;
-use super::{is_line_terminator, messages, rule_info, rule_match, CASING};
+use super::{is_line_terminator, messages, rule_info, rule_match, CASING_EN};
 use crate::re::{self, Flags, Regex};
 
 /// A list label: one letter or a Roman numeral (the pattern also accepts
@@ -31,6 +31,8 @@ const QUOTE_STARTS: [&str; 9] = ["\"", "'", "„", "»", "«", "“", "‘", "¡
 
 pub struct UppercaseSentenceStartRule {
     info: RuleInfo,
+    incorrect_case_message: &'static str,
+    short_message: &'static str,
     numerals: Arc<Regex>,
     no_protocol_url: Arc<Regex>,
     e_mail: Arc<Regex>,
@@ -38,12 +40,27 @@ pub struct UppercaseSentenceStartRule {
 
 impl UppercaseSentenceStartRule {
     pub fn new() -> UppercaseSentenceStartRule {
+        Self::with_messages(messages::DESC_UPPERCASE_SENTENCE, messages::INCORRECT_CASE, messages::CATEGORY_CASE)
+    }
+
+    /// The English rule (MessagesBundle_en wording).
+    pub fn new_en() -> UppercaseSentenceStartRule {
+        Self::with_messages(
+            messages::DESC_UPPERCASE_SENTENCE_EN,
+            messages::INCORRECT_CASE_EN,
+            messages::CATEGORY_CASE_EN,
+        )
+    }
+
+    fn with_messages(description: &'static str, incorrect_case: &'static str, short_message: &'static str) -> UppercaseSentenceStartRule {
         let pattern = |src: &str| re::compile(src, Flags::default()).expect("valid pattern");
         UppercaseSentenceStartRule {
+            incorrect_case_message: incorrect_case,
+            short_message,
             info: rule_info(
                 "UPPERCASE_SENTENCE_START",
-                messages::DESC_UPPERCASE_SENTENCE,
-                &CASING,
+                description,
+                &CASING_EN,
                 "typographical",
             ),
             numerals: pattern(NUMERALS_EN),
@@ -229,8 +246,8 @@ impl NativeRule for UppercaseSentenceStartRule {
                         rule,
                         pos + match_token.start_pos,
                         pos + match_token.end_pos(),
-                        messages::INCORRECT_CASE,
-                        messages::CATEGORY_CASE,
+                        self.incorrect_case_message,
+                        self.short_message,
                         vec![capitalized],
                     ));
                 }

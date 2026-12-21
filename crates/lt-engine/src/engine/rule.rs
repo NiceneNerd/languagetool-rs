@@ -602,6 +602,13 @@ impl TokenRule {
         let last_marker = pm.last_marker_match_token.unwrap_or(last);
         let token = tokens[last_marker.min(tokens.len() - 1)];
         let to_pos = token.end_pos();
+        if std::env::var_os("LT_DEBUG_MATCH").is_some() {
+            eprintln!(
+                "match {} first={} last={} first_marker={:?} last_marker={:?} from={} to={}",
+                "rule", first, last, pm.first_marker_match_token,
+                pm.last_marker_match_token, from_pos, to_pos
+            );
+        }
         if from_pos < to_pos
             && !(err_message.contains(PLEASE_SPELL_ME)
                 && !err_message.contains(SUGGESTION_START_TAG)
