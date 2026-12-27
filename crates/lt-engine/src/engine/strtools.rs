@@ -342,3 +342,32 @@ mod tests {
         assert!(!equals_ignore_case("a", "à"));
     }
 }
+
+/// `StringTools.isCamelCase`.
+pub fn is_camel_case(s: &str) -> bool {
+    !s.is_empty()
+        && !is_all_uppercase(s)
+        && {
+            // isNotCapitalizedWord
+            let mut chars = s.chars();
+            let first = chars.next().unwrap();
+            if first.is_uppercase() {
+                let mut not_capitalized = false;
+                for c in chars {
+                    if c.is_alphabetic() && !c.is_lowercase() {
+                        not_capitalized = true;
+                        break;
+                    }
+                }
+                !not_capitalized
+            } else {
+                true
+            }
+        }
+        && s.chars().next().is_some_and(|c| c.is_uppercase())
+        && s.chars().nth(1).is_none_or(|c| c.is_lowercase())
+        && {
+            // isNotAllLowercase
+            s.chars().any(|c| c.is_alphabetic() && !c.is_lowercase())
+        }
+}

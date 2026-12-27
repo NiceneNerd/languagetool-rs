@@ -101,7 +101,10 @@ pub fn french_native_rules(
 ///
 /// `assets` is LanguageTool's English resource directory (`compounds.txt`,
 /// `replace.txt`, `replace_custom.txt`, `en-US/replace.txt`).
-pub fn english_native_rules(assets: &Path) -> io::Result<Vec<Box<dyn NativeRule>>> {
+pub fn english_native_rules(
+    assets: &Path,
+    speller: Option<Box<dyn NativeRule>>,
+) -> io::Result<Vec<Box<dyn NativeRule>>> {
     let read = |name: &str| std::fs::read_to_string(assets.join(name));
     let read_optional = |name: &str| match std::fs::read_to_string(assets.join(name)) {
         Ok(text) => Ok(text),
@@ -111,6 +114,7 @@ pub fn english_native_rules(assets: &Path) -> io::Result<Vec<Box<dyn NativeRule>
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
 
     let mut rules: Vec<Box<dyn NativeRule>> = Vec::new();
+    rules.extend(speller);
     rules.push(Box::new(comma_whitespace::CommaWhitespaceRule::new_en(
         false,
     )));
@@ -140,9 +144,11 @@ pub fn english_native_rules(assets: &Path) -> io::Result<Vec<Box<dyn NativeRule>
         "EN_SIMPLE_REPLACE",
         "Check for wrong words/phrases: $match",
         "Wrong word",
-        &TYPOS,
+        &TYPOS_EN,
         "misspelling",
         &[&read("replace.txt")?, &read_optional("replace_custom.txt")?],
+        "Did you mean $suggestions?",
+        ", ",
     )
     .map_err(invalid)?;
     rules.push(Box::new(replace));
@@ -150,11 +156,27 @@ pub fn english_native_rules(assets: &Path) -> io::Result<Vec<Box<dyn NativeRule>
     // AmericanEnglish: `AmericanReplaceRule("/en/en-US/replace.txt")`.
     let (replace, ids) = simple_replace::SimpleReplaceRule::new_specific(
         "EN_US_SIMPLE_REPLACE",
-        "Check for wrong words/phrases: $match",
-        "Wrong word",
-        &TYPOS,
+        "British words easily confused in American English: $match",
+        "British word",
+        &TYPOS_EN,
         "locale-violation",
         &[&read("en-US/replace.txt")?],
+        "'$match' is a common British expression. Consider using expressions more common to American English.",
+        ", ",
+    )
+    .map_err(invalid)?;
+    rules.push(Box::new(replace));
+    rules.extend(ids.into_iter().map(|r| Box::new(r) as Box<dyn NativeRule>));
+    // EnglishDiacriticsRule: `AbstractSimpleReplaceRule2` with " or ".
+    let (replace, ids) = simple_replace::SimpleReplaceRule::new_specific(
+        "EN_DIACRITICS_REPLACE_ORTHOGRAPHY",
+        "Suggest diacritics for '$match'",
+        "The original word has a diacritic",
+        &TYPOS_EN,
+        "misspelling",
+        &[&read("diacritics.txt")?],
+        "'$match' is an imported foreign name or expression, which originally has a diacritic.",
+        " or ",
     )
     .map_err(invalid)?;
     rules.push(Box::new(replace));

@@ -56,6 +56,13 @@ fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+/// A [`WordDictionary`] with no entries.
+struct EmptyDictionary;
+
+impl WordDictionary for EmptyDictionary {
+    fn lookup(&self, _word: &str, _out: &mut Vec<(String, String)>) {}
+}
+
 impl EnglishTagger {
     /// A tagger over `dictionary`, with the manual additions and removals
     /// found in `assets_dir` (`added.txt`, `added_custom.txt`, `removed.txt`,
@@ -71,6 +78,19 @@ impl EnglishTagger {
             chunk_typewriter: Arc::from(CONTAINS_TYPEWRITER_APOSTROPHE),
             chunk_typographic: Arc::from(CONTAINS_TYPOGRAPHIC_APOSTROPHE),
         })
+    }
+
+    /// A tagger without dictionary: everything is untagged (used by the
+    /// English speller, which does not consult the tagger).
+    pub fn empty() -> EnglishTagger {
+        EnglishTagger {
+            dictionary: Arc::new(EmptyDictionary),
+            manual: ManualTagger::parse("").unwrap(),
+            removal: ManualTagger::parse("").unwrap(),
+            cache: (0..SHARDS).map(|_| RwLock::new(HashMap::default())).collect(),
+            chunk_typewriter: Arc::from(CONTAINS_TYPEWRITER_APOSTROPHE),
+            chunk_typographic: Arc::from(CONTAINS_TYPOGRAPHIC_APOSTROPHE),
+        }
     }
 
     /// `CombiningTagger.tag(word)`: the manual readings, then the

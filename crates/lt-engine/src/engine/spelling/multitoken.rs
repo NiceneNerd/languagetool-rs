@@ -75,6 +75,16 @@ fn normalize_key(word: &str) -> String {
 impl MultitokenEntries {
     /// The files of `FrenchMultitokenSpeller`: `multiwords.txt`,
     /// `spelling_global.txt` and `hyphenated_words.txt`.
+    /// `EnglishMultitokenSpeller`: `multiwords.txt` + `spelling_global.txt`.
+    pub fn english_entries(assets: &Path) -> MultitokenEntries {
+        let contents: Vec<String> = ["multiwords.txt", "spelling_global.txt"]
+            .iter()
+            .filter_map(|name| read_resource(&assets.join(name)))
+            .collect();
+        let contents: Vec<&str> = contents.iter().map(String::as_str).collect();
+        MultitokenEntries::new(&contents)
+    }
+
     pub fn french(assets: &Path) -> MultitokenEntries {
         let contents: Vec<String> = [
             "multiwords.txt",
@@ -155,6 +165,11 @@ impl MultitokenEntries {
 
 impl MultitokenSpeller {
     /// `FrenchMultitokenSpeller`.
+    /// The English multitoken speller over the given English spelling rule.
+    pub fn english(assets: &Path, spelling_rule: Arc<FrenchSpellerRule>) -> MultitokenSpeller {
+        MultitokenSpeller::new(spelling_rule, MultitokenEntries::english_entries(assets))
+    }
+
     pub fn french(assets: &Path, spelling_rule: Arc<FrenchSpellerRule>) -> MultitokenSpeller {
         MultitokenSpeller::new(spelling_rule, MultitokenEntries::french(assets))
     }
@@ -480,6 +495,9 @@ impl RuleFilter for MultitokenSpellerFilter {
             return None;
         }
         let underlined_error = m.original_error_str.clone();
+        if std::env::var_os("LT_DEBUG_MT").is_some() {
+            eprintln!("MT filter: underlined={underlined_error:?}");
+        }
         if is_clearly_unsuitable(&underlined_error) {
             return None;
         }
@@ -490,6 +508,9 @@ impl RuleFilter for MultitokenSpellerFilter {
             .speller
             .suggestions(&underlined_error, are_tokens_accepted_by_speller);
         if suggestions.is_empty() {
+            if std::env::var_os("LT_DEBUG_MT").is_some() {
+                eprintln!("MT filter: no suggestions");
+            }
             return None;
         }
         let mut replacements: Vec<String> = Vec::new();

@@ -241,6 +241,7 @@ pub(crate) struct FilterEnv {
     /// The rules filters may run on a corrected text.
     rules: OnceLock<Vec<PatternRule>>,
     english_tagger: OnceLock<Arc<dyn WordTagger>>,
+    multitoken_filter: OnceLock<Arc<dyn RuleFilter>>,
     /// `year * 10000 + month * 100 + day`, 0 for the system clock.
     today: AtomicI64,
     /// Verdicts of `WordWithDeterminerFilter.suggestionHasNoErrors`.
@@ -423,6 +424,12 @@ impl EnglishFilters {
             "NoDisambiguationEnglishPartialPosTagFilter" => {
                 Arc::new(partial_pos::NoDisambiguationPartialPosTagFilter::new(env()))
             }
+            "MultitokenSpellerFilter" => {
+                match self.env.multitoken_filter.get() {
+                    Some(f) => f.clone(),
+                    None => return None,
+                }
+            }
             "SuppressIfAnyRuleMatchesFilter" => {
                 Arc::new(suppress::SuppressIfAnyRuleMatchesFilter::new(env()))
             }
@@ -435,6 +442,11 @@ impl EnglishFilters {
     /// The tagger the filters ask about English words.
     pub fn set_english_tagger(&self, tagger: Arc<dyn WordTagger>) {
         let _ = self.env.english_tagger.set(tagger);
+    }
+
+    /// The `MultitokenSpellerFilter` of the English spelling rule.
+    pub fn set_multitoken(&self, filter: Arc<dyn RuleFilter>) {
+        let _ = self.env.multitoken_filter.set(filter);
     }
 
     /// How filters analyse a text (`JLanguageTool.analyzeText`). Only the

@@ -47,8 +47,7 @@ const MAX_TOKEN_LENGTH: usize = 200;
 /// `MorfologikSpellerRule.MAX_FREQUENCY_FOR_SPLITTING`.
 const MAX_FREQUENCY_FOR_SPLITTING: i32 = 21;
 /// `messages.getString("spelling")` and `"desc_spelling_short"` in French.
-const MESSAGE: &str = "Faute de frappe possible trouvée.";
-const SHORT_MESSAGE: &str = "Faute de frappe";
+
 
 const TOKEN_AT_START: [&str; 25] = [
     "non", "en", "a", "le", "la", "les", "pour", "de", "du", "des", "un", "une", "mon", "ma",
@@ -267,6 +266,23 @@ pub struct FrenchSpellerRule {
     tokenize: Tokenize,
     /// `convertsCase`: taken from the dictionary's metadata.
     converts_case: bool,
+    /// `ignoreTaggedWords`: French sets it, English does not.
+    ignore_tagged_words: bool,
+    /// French's `orderSuggestions` override (run-on-word handling); the base
+    /// implementation is the identity, which English uses.
+    french_suggestion_order: bool,
+    /// `checkCompound`: when set, a misspelled word that contains the
+    /// compound regex (English: `-`) is not misspelled if all its parts are
+    /// correctly spelled.
+    check_compound: bool,
+    /// `ignoreWordsWithLength`: words up to this length are never flagged
+    /// (`isIgnoredNoCase`).
+    ignore_words_with_length: usize,
+    message: String,
+    short_message: String,
+    /// `lcDoNotSuggestWords` + the British-English map, for English.
+    no_suggest: HashSet<String>,
+    british: HashMap<String, String>,
     /// `calcSpellerSuggestions` results, by word.
     suggestions: Mutex<HashMap<String, Arc<Vec<String>>>>,
 }
@@ -373,6 +389,14 @@ impl FrenchSpellerRule {
             tagger,
             tokenize,
             converts_case,
+            ignore_tagged_words: true,
+            french_suggestion_order: true,
+            check_compound: false,
+            ignore_words_with_length: 0,
+            message: "Faute de frappe possible trouvée.".to_string(),
+            short_message: "Faute de frappe".to_string(),
+            no_suggest: HashSet::new(),
+            british: HashMap::new(),
             suggestions: Mutex::new(HashMap::new()),
         };
         for (line, tokens) in ignore_words.into_iter().zip(tokenized) {
@@ -381,6 +405,141 @@ impl FrenchSpellerRule {
         for name in ["hunspell/prohibit.txt", "hunspell/prohibit_custom.txt"] {
             rule.words_to_be_prohibited
                 .extend(load_words(read(name).as_deref()));
+        }
+        Ok(rule)
+    }
+
+    /// `AbstractEnglishSpellerRule` / `MorfologikAmericanSpellerRule` over
+    /// LanguageTool's English resource directory: the speller dictionary is
+    /// `hunspell/en_US.dict`, the word lists the `hunspell/` ones plus
+    /// `multiwords.txt` and `spelling_en-US.txt`, and tagged words are
+    /// spelled too (`ignoreTaggedWords` is not set).
+    pub fn load_english(assets: &Path, tokenize: Tokenize) -> std::io::Result<FrenchSpellerRule> {
+        let read = |name: &str| read_resource(&assets.join(name));
+        let dictionary = Arc::new(Dictionary::load(
+            assets.join("hunspell/en_US.dict"),
+            assets.join("hunspell/en_US.info"),
+        )?);
+        // initSpeller: the plain-text dictionaries chained into an extra FSA.
+        let spelling = read("hunspell/spelling.txt");
+        let spelling_global = read("spelling_global.txt");
+        let multiwords = read("multiwords.txt");
+        let spelling_variant = read("hunspell/spelling_en-US.txt");
+        // init: the entries to ignore, in file order (ignore file, spelling
+        // file, additional spelling files).
+        let ignore = read("hunspell/ignore.txt");
+        let mut ignore_words: Vec<String> = Vec::new();
+        for content in [&ignore, &spelling, &spelling_global, &multiwords, &spelling_variant] {
+            ignore_words.extend(load_words(content.as_deref()));
+        }
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 4);
+        let chunk_size = ignore_words.len().div_ceil(workers).max(1);
+        let (plain_text, tokenized) = std::thread::scope(|scope| {
+            let fsa = scope.spawn(|| {
+                let mut chained = String::new();
+                for content in [&spelling, &spelling_global, &multiwords, &spelling_variant]
+                    .into_iter()
+                    .flatten()
+                {
+                    chained.push_str(content);
+                }
+                let lines = speller_lines(&chained);
+                if lines.is_empty() {
+                    Ok(None)
+                } else {
+                    fsa_from_lines(&lines).map(Some)
+                }
+            });
+            let tokenize = &tokenize;
+            let handles: Vec<_> = ignore_words
+                .chunks(chunk_size)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|line| tokenize(line))
+                            .collect::<Vec<Vec<String>>>()
+                    })
+                })
+                .collect();
+            let tokenized: Vec<Vec<String>> = handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("tokenizer thread panicked"))
+                .collect();
+            (fsa.join().expect("dictionary thread panicked"), tokenized)
+        });
+        let plain_text =
+            plain_text?.map(|fsa| Arc::new(Dictionary::new(fsa, dictionary.metadata.clone())));
+        let speller1 = MorfologikMultiSpeller::new(dictionary.clone(), plain_text.clone(), 1);
+        let speller2 = MorfologikMultiSpeller::new(dictionary.clone(), plain_text.clone(), 2);
+        let speller3 = MorfologikMultiSpeller::new(dictionary, plain_text, 3);
+        let converts_case = speller1.converts_case();
+        let mut rule = FrenchSpellerRule {
+            info: RuleInfo {
+                id: "MORFOLOGIK_RULE_EN_US".to_string(),
+                sub_id: None,
+                description: "Possible spelling mistake found.".to_string(),
+                category_id: "TYPOS".to_string(),
+                category_name: "Possible Typo".to_string(),
+                issue_type: "misspelling".to_string(),
+                ..RuleInfo::default()
+            },
+            speller1,
+            speller2,
+            speller3,
+            words_to_be_ignored: HashSet::new(),
+            words_to_be_prohibited: HashSet::new(),
+            phrases: IgnoredPhrases::default(),
+            tagger: Arc::new(crate::engine::tagger_en::EnglishTagger::empty()),
+            tokenize,
+            converts_case,
+            ignore_tagged_words: false,
+            french_suggestion_order: false,
+            check_compound: true,
+            ignore_words_with_length: 1,
+            message: "Possible spelling mistake found.".to_string(),
+            short_message: "Spelling mistake".to_string(),
+            no_suggest: HashSet::new(),
+            british: HashMap::new(),
+            suggestions: Mutex::new(HashMap::new()),
+        };
+        for (line, tokens) in ignore_words.into_iter().zip(tokenized) {
+            rule.add_ignore_words(line, tokens);
+        }
+        for name in ["hunspell/prohibit.txt", "hunspell/prohibit_custom.txt"] {
+            rule.words_to_be_prohibited
+                .extend(load_words(read(name).as_deref()));
+        }
+        // AbstractEnglishSpellerRule.lcDoNotSuggestWords.
+        rule.no_suggest = [
+            "asshole", "assholes", "bullshit", "bullshitted", "bullshitter", "bullshitters",
+            "bullshitting", "chickenshit", "chickenshits", "cocksucker", "cocksuckers", "coon",
+            "coon ass", "coon asses", "cunt", "germane", "double check", "flat screen",
+            "full time", "part time", "java script", "off topic", "hard coding", "hard coded",
+            "fine tune", "fine tuned", "fine tuning", "kick started", "kick starting",
+            "kicks tarting", "kicks tarted", "with holdings", "hands free", "screens hare",
+            "screens hares", "screens hared", "screens haring", "in flight", "in car",
+            "client side", "server side", "worry some", "skillet", "skillets", "code named",
+            "code naming", "in house", "back office", "faggot", "faggots", "fuckable", "fuck",
+            "fucker", "fuckhead", "fuckheads",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        // BRITISH_ENGLISH = loadWordlist("en/en-US-GB.txt", 1).
+        if let Some(text) = read("en-US-GB.txt") {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let parts: Vec<&str> = line.split(';').collect();
+                if parts.len() == 2 {
+                    rule.british.insert(parts[1].to_lowercase(), parts[0].to_string());
+                }
+            }
         }
         Ok(rule)
     }
@@ -408,7 +567,28 @@ impl FrenchSpellerRule {
     /// `isMisspelled(String)`: unknown to the binary dictionary and to the
     /// word lists (the ignore list is not consulted).
     pub fn is_misspelled(&self, word: &str) -> bool {
-        self.speller1.is_misspelled(word)
+        self.is_misspelled_with_compound(&self.speller1, word)
+    }
+
+    /// `isMisspelled(MorfologikMultiSpeller, word)` with the compound check
+    /// (`checkCompound` + the `-` regex, English).
+    fn is_misspelled_with_compound(
+        &self,
+        speller: &MorfologikMultiSpeller,
+        word: &str,
+    ) -> bool {
+        if !speller.is_misspelled(word) {
+            return false;
+        }
+        if self.check_compound && word.contains('-') {
+            for single_word in word.split('-') {
+                if speller.is_misspelled(single_word) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        true
     }
 
     fn is_prohibited(&self, word: &str) -> bool {
@@ -421,6 +601,8 @@ impl FrenchSpellerRule {
             || (!strtools::is_mixed_case(word)
                 && self.converts_case
                 && self.words_to_be_ignored.contains(&word.to_lowercase()))
+            || (self.ignore_words_with_length > 0
+                && strtools::utf16_len(word) <= self.ignore_words_with_length)
     }
 
     /// `ignoreWord(String)` of `SpellingCheckRule` and `MorfologikSpellerRule`.
@@ -450,7 +632,7 @@ impl FrenchSpellerRule {
             || ignored
             || is_url(&token.token)
             || is_email(&token.token)
-            || (token.is_tagged() && !self.is_prohibited(&token.token))
+            || (self.ignore_tagged_words && token.is_tagged() && !self.is_prohibited(&token.token))
             || self.ignore_word(&token.token)
     }
 
@@ -520,8 +702,8 @@ impl FrenchSpellerRule {
                 to_pos: m.to,
                 pattern_from: m.from,
                 pattern_to: m.to,
-                message: MESSAGE.to_string(),
-                short_message: SHORT_MESSAGE.to_string(),
+                message: self.message.clone(),
+                short_message: self.short_message.clone(),
                 suggestions: m.suggestions,
                 original_error_str: text[m.from..m.to].to_string(),
             })
@@ -558,7 +740,7 @@ impl FrenchSpellerRule {
         tokens: &[&Readings],
     ) -> Option<Pending> {
         let speller = &self.speller1;
-        let misspelled = |w: &str| speller.is_misspelled(w);
+        let misspelled = |w: &str| self.is_misspelled_with_compound(speller, w);
         let frequency = |w: &str| speller.frequency(w);
         if !misspelled(word) && !self.is_prohibited(word) {
             return None;
@@ -750,7 +932,37 @@ impl FrenchSpellerRule {
                 ));
             }
         }
+        if !self.french_suggestion_order {
+            // `AbstractEnglishSpellerRule`: cleanSuggestions, applied lazily.
+            rule_match.suggestions.retain(Self::clean_suggestion_kept);
+        }
         Some(rule_match)
+    }
+
+    /// `cleanSuggestions`: drop multi-token suggestions whose first/last
+    /// part marks them as run-on-word artifacts. `rep` is checked
+    /// case-sensitively for the `startsWith` filters that Java checks
+    /// without `toLowerCase`.
+    fn clean_suggestion_kept(rep: &String) -> bool {
+        if !rep.contains(' ') {
+            return true;
+        }
+        let rep_lc = rep.to_lowercase();
+        if CLEAN_SUGGESTION_PREFIXES
+            .iter()
+            .any(|p| rep_lc.starts_with(p))
+        {
+            return false;
+        }
+        if CLEAN_SUGGESTION_PREFIXES_CASE
+            .iter()
+            .any(|p| rep.starts_with(p))
+        {
+            return false;
+        }
+        !CLEAN_SUGGESTION_SUFFIXES
+            .iter()
+            .any(|s| rep.ends_with(s))
     }
 
     /// `calcSpellerSuggestions` (cached by word).
@@ -806,7 +1018,11 @@ impl FrenchSpellerRule {
                 filtered.push(suggestion);
             }
         }
-        order_suggestions(filtered, word)
+        if self.french_suggestion_order {
+            order_suggestions(filtered, word)
+        } else {
+            filtered
+        }
     }
 
     /// `MorfologikFrenchSpellerRule.getAdditionalTopSuggestionsString`.
@@ -1043,6 +1259,24 @@ impl SpellChecker for FrenchSpellerRule {
 /// The rule as the checker runs it (the same object serves as the language's
 /// default spelling rule, hence the shared pointer).
 pub struct FrenchSpellerNativeRule(pub Arc<FrenchSpellerRule>);
+
+/// The English spelling rule (`MorfologikAmericanSpellerRule`).
+pub struct EnglishSpellerNativeRule(pub Arc<FrenchSpellerRule>);
+
+impl NativeRule for EnglishSpellerNativeRule {
+    fn info(&self) -> &RuleInfo {
+        self.0.info()
+    }
+
+    fn match_sentence(
+        &self,
+        rule: usize,
+        sentence: &Sentence,
+        _ctx: &RuleContext,
+    ) -> Vec<RuleMatch> {
+        self.0.match_sentence(rule, sentence)
+    }
+}
 
 impl NativeRule for FrenchSpellerNativeRule {
     fn info(&self) -> &RuleInfo {
@@ -1325,3 +1559,193 @@ mod tests {
         assert!(is_speller_emoji("😂"));
     }
 }
+
+/// `AbstractEnglishSpellerRule.cleanSuggestions`: multi-token suggestions
+/// with these lower-case prefixes are dropped (run-on-word artifacts).
+static CLEAN_SUGGESTION_PREFIXES: &[&str] = &[
+    "re ",
+    "en ",
+    "co ",
+    "cl ",
+    "de ",
+    "ex ",
+    "es ",
+    "ab ",
+    "ty ",
+    "mid ",
+    "non ",
+    "bio ",
+    "bi ",
+    "op ",
+    "con ",
+    "pre ",
+    "mis ",
+    "socio ",
+    "proto ",
+    "neo ",
+    "geo ",
+    "inter ",
+    "multi ",
+    "retro ",
+    "extra ",
+    "mega ",
+    "meta ",
+    "poly ",
+    "para ",
+    "uni ",
+    "anti ",
+    "necro ",
+    "photo ",
+    "post ",
+    "sub ",
+    "auto ",
+    "pl ",
+    "ht ",
+    "dis ",
+    "est ",
+    "mono ",
+    "trans ",
+    "neuro ",
+    "hetero ",
+    "ultra ",
+    "mini ",
+    "hyper ",
+    "micro ",
+    "counter ",
+    "over ",
+    "overs ",
+    "overt ",
+    "under ",
+    "cyber ",
+    "hydro ",
+    "ergo ",
+    "fore ",
+    "pro ",
+    "pseudo ",
+    "psycho ",
+    "mi ",
+    "nano ",
+    "ans ",
+    "semi ",
+    "infra ",
+    "hypo ",
+    "syn ",
+    "adv ",
+    "com ",
+    "res ",
+    "resp ",
+    "lo ",
+    "ed ",
+    "ac ",
+    "al ",
+    "ea ",
+    "ge ",
+    "mu ",
+    "ma ",
+    "la ",
+    "bis ",
+    "ger ",
+    "inf ",
+    "tar ",
+    "f ",
+    "k ",
+    "l ",
+    "b ",
+    "e ",
+    "c ",
+    "d ",
+    "p ",
+    "v ",
+    "h ",
+    "r ",
+    "s ",
+    "t ",
+    "u ",
+    "w ",
+    "um ",
+    "oft ",
+];
+
+/// Case-sensitive `rep.startsWith` filters.
+static CLEAN_SUGGESTION_PREFIXES_CASE: &[&str] = &[
+    "i ",
+    "sh ",
+    "li ",
+    "ha ",
+    "st ",
+    "ins ",
+];
+
+/// `cleanSuggestions`: multi-token suggestions with these suffixes dropped.
+static CLEAN_SUGGESTION_SUFFIXES: &[&str] = &[
+    " i",
+    " ING",
+    " able",
+    " om",
+    " ox",
+    " ht",
+    " wide",
+    " less",
+    " sly",
+    " OO",
+    " HHH",
+    " ally",
+    " ize",
+    " sh",
+    " st",
+    " est",
+    " em",
+    " ward",
+    " ability",
+    " ware",
+    " logy",
+    " ting",
+    " ion",
+    " ions",
+    " cal",
+    " ted",
+    " sphere",
+    " ell",
+    " co",
+    " con",
+    " com",
+    " sis",
+    " like",
+    " full",
+    " en",
+    " ne",
+    " ed",
+    " al",
+    " ans",
+    " mans",
+    " ti",
+    " de",
+    " ea",
+    " ge",
+    " ab",
+    " rs",
+    " mi",
+    " tar",
+    " adv",
+    " re",
+    " e",
+    " c",
+    " v",
+    " h",
+    " s",
+    " r",
+    " l",
+    " u",
+    " um",
+    " er",
+    " es",
+    " ex",
+    " na",
+    " ifs",
+    " gs",
+    " don",
+    " dons",
+    " la",
+    " ism",
+    " ma",
+];

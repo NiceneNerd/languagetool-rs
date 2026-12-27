@@ -200,6 +200,11 @@ pub fn is_active_by_default(info: &RuleInfo) -> bool {
 }
 
 impl Checker {
+    /// Diagnostics: is the rule at this index active?
+    pub fn is_active_pub(&self, index: usize) -> bool {
+        self.active.get(index).copied().unwrap_or(false)
+    }
+
     /// Diagnostics: the candidate sentence rules of one sentence.
     pub fn candidates_pub(&self, sentence: &Sentence) -> Vec<u32> {
         self.index

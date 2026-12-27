@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::strtools;
-use super::super::token::{Sentence, SENTENCE_START};
+use super::super::token::{Sentence, SENTENCE_START, Readings};
 use super::{
     java_split, java_trim, rule_info, rule_match, to_id, Category, SpecificIdRule, SpecificIds,
     TYPOS,
@@ -27,6 +27,25 @@ pub struct SimpleReplaceRule {
     /// Wrong word -> replacements.
     wrong_words: HashMap<String, Vec<String>>,
     ids: SpecificIds,
+    /// The match message: `$match` (the wrong word) and `$suggestions`
+    /// (joined suggestions) are replaced.
+    message_template: String,
+    /// Joiner before the last suggestion.
+    separator: String,
+    /// The short message.
+    short_message: String,
+    /// `AbstractSimpleReplaceRule2` semantics: multi-word entries matched
+    /// across tokens, case-insensitive keys, no is-tagged skip.
+    multitoken_matching: bool,
+    /// `mStartSpace`: first word of a multi-word entry → its token count.
+    start_space: HashMap<String, usize>,
+    /// `mFullSpace`: multi-word key (lower-cased) → replacements.
+    full_space: HashMap<String, Vec<String>>,
+    /// `mStartNoSpace`: first character of a single-word entry → its
+    /// character count.
+    start_no_space: HashMap<char, usize>,
+    /// `mFullNoSpace`: single-word key (lower-cased) → replacements.
+    full_no_space: HashMap<String, Vec<String>>,
 }
 
 /// `SimpleReplaceDataLoader.loadWords`: lines `wrong|forms=replacement|other`,
@@ -70,6 +89,7 @@ fn load_words(
 impl SimpleReplaceRule {
     /// A rule over `files` reported under `id` (e.g. `EN_SIMPLE_REPLACE`),
     /// one [`SpecificIdRule`] per wrong word, `$match` in the description.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_specific(
         id: &str,
         description: &str,
@@ -77,6 +97,8 @@ impl SimpleReplaceRule {
         category: &'static Category,
         issue_type: &str,
         files: &[&str],
+        message_template: &str,
+        separator: &str,
     ) -> Result<(SimpleReplaceRule, Vec<SpecificIdRule>), String> {
         let mut wrong_words = HashMap::new();
         let mut order = Vec::new();
@@ -90,11 +112,45 @@ impl SimpleReplaceRule {
             (word, sid, desc)
         });
         let (ids, rules) = SpecificIds::new(keys, &info);
+        // `fillMaps`: the entries split into the space and no-space maps,
+        // keyed lower-cased (`CaseSensitivy.CI`).
+        let mut start_space = HashMap::new();
+        let mut full_space = HashMap::new();
+        let mut start_no_space = HashMap::new();
+        let mut full_no_space = HashMap::new();
+        for (wrong, replacements) in &wrong_words {
+            let search_key = wrong.to_lowercase();
+            if wrong.contains(' ') {
+                let tokens = search_key.split(' ').count();
+                let first = search_key.split(' ').next().unwrap_or("").to_string();
+                let slot = start_space.entry(first).or_insert(0);
+                if *slot < tokens {
+                    *slot = tokens;
+                }
+                full_space.insert(search_key, replacements.clone());
+            } else {
+                if let Some(c) = search_key.chars().next() {
+                    let slot = start_no_space.entry(c).or_insert(0);
+                    if *slot < search_key.len() {
+                        *slot = search_key.len();
+                    }
+                }
+                full_no_space.insert(search_key, replacements.clone());
+            }
+        }
         Ok((
             SimpleReplaceRule {
                 info,
                 wrong_words,
                 ids,
+                message_template: message_template.to_string(),
+                separator: separator.to_string(),
+                short_message: short_message.to_string(),
+                multitoken_matching: true,
+                start_space,
+                full_space,
+                start_no_space,
+                full_no_space,
             },
             rules,
         ))
@@ -127,6 +183,14 @@ impl SimpleReplaceRule {
                 info,
                 wrong_words,
                 ids,
+                message_template: "Vouliez-vous dire « $suggestions » ?".to_string(),
+                separator: ", ".to_string(),
+                short_message: "Mot incorrect".to_string(),
+                multitoken_matching: false,
+                start_space: HashMap::new(),
+                full_space: HashMap::new(),
+                start_no_space: HashMap::new(),
+                full_no_space: HashMap::new(),
             },
             rules,
         ))
@@ -144,6 +208,17 @@ impl NativeRule for SimpleReplaceRule {
         sentence: &Sentence,
         _ctx: &RuleContext,
     ) -> Vec<RuleMatch> {
+        if !self.multitoken_matching {
+            return Self::match_sentence_single_impl(self, rule, sentence);
+        }
+        self.match_sentence_multitoken(rule, sentence)
+    }
+
+}
+
+impl SimpleReplaceRule {
+    /// The French path: single tokens, tagged tokens skipped.
+    fn match_sentence_single_impl(&self, rule: usize, sentence: &Sentence) -> Vec<RuleMatch> {
         let mut matches = Vec::new();
         for i in 0..sentence.len() {
             let token = sentence.tok(i);
@@ -178,26 +253,226 @@ impl NativeRule for SimpleReplaceRule {
             if replacements.is_empty() {
                 continue;
             }
-            // The message quotes the first replacement before its case is
-            // adapted.
-            let message = format!("Vouliez-vous dire « {} » ?", replacements[0]);
+            // The message quotes the suggestions; the case of the
+            // replacements follows the wrong word's.
             if strtools::starts_with_uppercase(original) {
                 for replacement in &mut replacements {
                     *replacement = strtools::uppercase_first_char(replacement);
                 }
             }
+            let mut suggestions = String::new();
+            for (k, replacement) in replacements.iter().enumerate() {
+                if k > 0 {
+                    suggestions += if k == replacements.len() - 1 {
+                        &self.separator
+                    } else {
+                        ", "
+                    };
+                }
+                suggestions
+                    .push_str(&format!("<suggestion>{replacement}</suggestion>"));
+            }
+            let message = self
+                .message_template
+                .replace("$match", original)
+                .replace("$suggestions", &suggestions);
             matches.extend(rule_match(
                 self.ids.rule_index(rule, key),
                 token.start_pos,
                 token.end_pos(),
                 &message,
-                "Mot incorrect",
+                &self.short_message,
                 replacements,
             ));
         }
         matches
     }
+
+    /// `AbstractSimpleReplaceRule2.match` (`CaseSensitivy.CI`,
+    /// `isCheckingCase` false, `isTokenException` false): multi-word entries
+    /// are matched across tokens, and glued tokens are joined for the
+    /// no-space lookups.
+    fn match_sentence_multitoken(
+        &self,
+        rule: usize,
+        sentence: &Sentence,
+    ) -> Vec<RuleMatch> {
+        let tokens = sentence.non_ws_tokens();
+        let mut matches: Vec<RuleMatch> = Vec::new();
+        // `sentStart`: skip punctuation-start tokens at the beginning.
+        let mut sent_start = 1;
+        while sent_start < tokens.len() && is_punctuation_start(&tokens[sent_start].token) {
+            sent_start += 1;
+        }
+        for start_index in sent_start..tokens.len() {
+            let tok = &*tokens[start_index].token;
+            if tok.is_empty() {
+                continue;
+            }
+            // If there is no whitespace to the next token, concatenate.
+            let mut glued = tok.to_string();
+            let mut k = start_index + 1;
+            while k < tokens.len() && !tokens[k].whitespace_before {
+                glued.push_str(&tokens[k].token);
+                k += 1;
+            }
+            let ci_tok = glued.to_lowercase();
+            // The space path: entries whose first word is `tok`.
+            if let Some(max_token_len) = self.start_space.get(&ci_tok.split(' ').next().unwrap_or("").to_string()) {
+                if *max_token_len > 1 || self.full_space.contains_key(&ci_tok) {
+                    let mut end_index = start_index;
+                    let mut key_builder = String::new();
+                    let mut number_of_spaces = 0;
+                    while end_index < tokens.len()
+                        && end_index - start_index < MAX_TOKENS_IN_MULTIWORD
+                    {
+                        if end_index > start_index && tokens[end_index].whitespace_before {
+                            key_builder.push(' ');
+                            number_of_spaces += 1;
+                        }
+                        key_builder.push_str(&tokens[end_index].token);
+                        if number_of_spaces + 1 > *max_token_len {
+                            break;
+                        }
+                        if number_of_spaces > 0 {
+                            let original_str = key_builder.clone();
+                            let key = original_str.to_lowercase();
+                            if let Some(replacements) = self.full_space.get(&key) {
+                                self.create_match(
+                                    rule, &mut matches, replacements, start_index, end_index,
+                                    &original_str, sentence, &tokens,
+                                );
+                            }
+                        }
+                        end_index += 1;
+                    }
+                }
+            }
+            // The no-space path: glued tokens against single-word entries.
+            if let Some(first_char) = ci_tok.chars().next() {
+                if let Some(max_len) = self.start_no_space.get(&first_char) {
+                    let mut end_index = start_index;
+                    let mut key_builder = String::new();
+                    while end_index < tokens.len()
+                        && end_index - start_index < MAX_TOKENS_IN_MULTIWORD
+                    {
+                        if end_index > start_index && tokens[end_index].whitespace_before {
+                            break;
+                        }
+                        key_builder.push_str(&tokens[end_index].token);
+                        let original_str = key_builder.clone();
+                        let key = original_str.to_lowercase();
+                        if let Some(replacements) = self.full_no_space.get(&key) {
+                            self.create_match(
+                                rule, &mut matches, replacements, start_index, end_index,
+                                &original_str, sentence, &tokens,
+                            );
+                        }
+                        end_index += 1;
+                    }
+                    let _ = max_len;
+                }
+            }
+        }
+        matches
+    }
+
+    /// `createMatch` (without the case-checking branch, which is off).
+    #[allow(clippy::too_many_arguments)]
+    fn create_match(
+        &self,
+        rule: usize,
+        matches: &mut Vec<RuleMatch>,
+        replacements: &[String],
+        start_index: usize,
+        end_index: usize,
+        original_str: &str,
+        sentence: &Sentence,
+        tokens: &[&Readings],
+    ) {
+        // keep only the longest match
+        if let Some(last) = matches.last() {
+            if last.from_pos <= tokens[start_index].start_pos
+                && last.to_pos >= tokens[end_index].end_pos()
+            {
+                return;
+            }
+        }
+        let first_word_in_sugg_is_camel_case = replacements
+            .iter()
+            .any(|k| strtools::is_camel_case(k.split(' ').next().unwrap_or("")));
+        let is_all_uppercase = strtools::is_all_uppercase(original_str);
+        let is_capitalized = strtools::is_capitalized_word(
+            original_str.split(' ').next().unwrap_or(""),
+        );
+        let mut final_replacements: Vec<String> = Vec::new();
+        for repl in replacements {
+            let mut final_repl = repl.clone();
+            if !first_word_in_sugg_is_camel_case
+                && (tokens[start_index].is_sent_start
+                    || (is_capitalized && !tokens[start_index].whitespace_before))
+            {
+                // `sentStart == startIndex`: the sentence's first word
+                final_repl = strtools::uppercase_first_char(repl);
+            }
+            if is_all_uppercase {
+                final_repl = repl.to_uppercase();
+            }
+            if *repl != original_str
+                && final_repl != original_str
+                && !final_replacements.contains(&final_repl)
+            {
+                final_replacements.push(final_repl.clone());
+            }
+            if final_repl == original_str {
+                // the original is correct, no need to fix anything
+                final_replacements.clear();
+                break;
+            }
+        }
+        if final_replacements.is_empty() {
+            return;
+        }
+        let original_for_msg = original_str.to_string();
+        let mut suggestions = String::new();
+        for (k, replacement) in final_replacements.iter().enumerate() {
+            if k > 0 {
+                suggestions += if k == final_replacements.len() - 1 {
+                    &self.separator
+                } else {
+                    ", "
+                };
+            }
+            suggestions.push_str(&format!("<suggestion>{replacement}</suggestion>"));
+        }
+        let message = self
+            .message_template
+            .replace("$match", &original_for_msg)
+            .replace("$suggestions", &suggestions);
+        let key = original_for_msg.to_lowercase();
+        matches.extend(rule_match(
+            self.ids.rule_index(rule, &key),
+            tokens[start_index].start_pos,
+            tokens[end_index].end_pos(),
+            &message,
+            &self.short_message,
+            final_replacements,
+        ));
+        let _ = sentence;
+    }
 }
+
+/// `AbstractSimpleReplaceRule2.MAX_TOKENS_IN_MULTIWORD`.
+const MAX_TOKENS_IN_MULTIWORD: usize = 20;
+
+/// `AbstractSimpleReplaceRule2.isPunctuationStart`.
+fn is_punctuation_start(token: &str) -> bool {
+    token == "\u{201e}"
+        || token == "\u{ab}"
+        || token == "\u{2018}"
+        || token == "\""
+}
+
 
 #[cfg(test)]
 mod tests {

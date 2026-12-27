@@ -634,6 +634,9 @@ impl TokenRule {
                 None => Some(rule_match),
                 Some(FilterRef::Unsupported(_)) => None,
                 Some(FilterRef::Native(filter)) => {
+                    if std::env::var_os("LT_DEBUG_MT").is_some() {
+                        eprintln!("grammar filter on {:?}", &sentence.text[rule_match.from_pos..rule_match.to_pos.min(sentence.text.len())]);
+                    }
                     let pattern_tokens = &tokens[first..=last.min(tokens.len() - 1)];
                     let args = resolve_filter_arguments(
                         self.filter_args.as_deref().unwrap_or(""),
@@ -1083,4 +1086,11 @@ mod tests {
         assert_eq!(args["desiredPostag"], "N.*");
         assert_eq!(args["form"], "chat");
     }
+}
+
+fn first_obj_start(tokens: &[&Readings], first: usize, last: usize) -> String {
+    tokens
+        .get(first..=last.min(tokens.len() - 1))
+        .map(|slice| slice.iter().map(|t| t.token.to_string()).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
 }

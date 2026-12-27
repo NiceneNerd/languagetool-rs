@@ -167,7 +167,15 @@ impl English {
         let synthesizer = Arc::new(EnglishSynthesizer::load(dir)?);
         let mut ctx = ctx;
         ctx.lang.synthesizer = Some(synthesizer as Arc<dyn super::pattern::Synthesizer>);
-        let mut grammar_rules: Vec<GrammarRule> = Vec::new();
+        let mut rules: Vec<CheckRule> = Vec::new();
+        let analyzer_for_speller = analyzer.clone();
+        let tokenize: super::spelling::Tokenize =
+            Arc::new(move |text: &str| analyzer_for_speller.word_tokenizer().tokenize(text));
+        // The spelling rule must load first: its filters (the multitoken
+        // speller) are used by the rule files.
+        let spelling_native = super::spelling::speller_rule::FrenchSpellerRule::load_english(dir, tokenize)
+            .ok()
+            .map(Arc::new);
         let filters = EnglishFilters::new();
         let tagger = ctx
             .lang
@@ -175,7 +183,20 @@ impl English {
             .clone()
             .expect("English tagger in the context");
         filters.set_english_tagger(tagger);
+        if let Some(rule) = &spelling_native {
+            let mt = Arc::new(super::spelling::MultitokenSpellerFilter::new(Arc::new(
+                super::spelling::MultitokenSpeller::english(dir, rule.clone()),
+            )));
+            filters.set_multitoken(mt);
+        }
+        let spelling_native = spelling_native.map(|r| {
+            Box::new(super::spelling::speller_rule::EnglishSpellerNativeRule(r))
+                as Box<dyn super::checker::NativeRule>
+        });
+        let native_rules = native::english_native_rules(dir, spelling_native)?;
+        rules.extend(native_rules.into_iter().map(CheckRule::Native));
         let factory = |class: &str| filters.filter(class);
+        let mut grammar_rules: Vec<GrammarRule> = Vec::new();
         for path in rule_files {
             let name = path
                 .file_name()
@@ -185,17 +206,18 @@ impl English {
             let xml = std::fs::read_to_string(path)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
             let mut unifier = UnifierConfiguration::default();
-            grammar_rules.extend(xmlrules::load_grammar(
+            let loaded = xmlrules::load_grammar(
                 &xml,
                 name,
                 style,
                 &factory,
                 &mut unifier,
-            ));
+            );
+            if std::env::var_os("LT_DEBUG_LOAD").is_some() {
+                eprintln!("loaded {} rules from {}", loaded.len(), path.display());
+            }
+            grammar_rules.extend(loaded);
         }
-        let mut rules: Vec<CheckRule> = Vec::new();
-        let native_rules = native::english_native_rules(dir)?;
-        rules.extend(native_rules.into_iter().map(CheckRule::Native));
         rules.extend(grammar_rules.into_iter().map(|r| match r {
             GrammarRule::Pattern(p) => CheckRule::Pattern(p),
             GrammarRule::Regex(r) => CheckRule::Regex(r),
@@ -240,9 +262,14 @@ impl English {
 }
 
 /// LanguageTool alone: its rule files, without this project's rules.
+/// `en-US` adds the variant files (`Language.getRuleFileNames`).
 pub fn load_english_lt(dir: &Path) -> io::Result<English> {
-    English::load_rule_files(
-        dir,
-        &[dir.join("grammar.xml"), dir.join("style.xml")],
-    )
+    let mut files = vec![
+        dir.join("grammar.xml"),
+        dir.join("style.xml"),
+        dir.join("en-US/grammar.xml"),
+        dir.join("en-US/style.xml"),
+    ];
+    files.retain(|p| p.exists());
+    English::load_rule_files(dir, &files)
 }
