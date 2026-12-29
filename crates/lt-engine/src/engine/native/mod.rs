@@ -36,6 +36,7 @@ pub mod simple_replace;
 pub mod specific_case;
 pub mod unpaired_brackets;
 pub mod uppercase_sentence_start;
+pub mod word_repeat;
 
 /// The Java-coded rules of French, in LanguageTool's order. `speller` takes
 /// the place of `MorfologikFrenchSpellerRule` (fourth in the list) when given.
@@ -118,7 +119,7 @@ pub fn english_native_rules(
     let mut rules: Vec<Box<dyn NativeRule>> = Vec::new();
     rules.extend(speller);
     rules.push(Box::new(comma_whitespace::CommaWhitespaceRule::new_en(
-        false,
+        true,
     )));
     rules.push(Box::new(double_punctuation::DoublePunctuationRule::new_en()));
     rules.push(Box::new(
@@ -137,6 +138,7 @@ pub fn english_native_rules(
     rules.push(Box::new(long_sentence::LongSentenceRule::new(40)));
     rules.push(Box::new(long_paragraph::LongParagraphRule::new()));
     rules.push(Box::new(unpaired_quotes::GenericUnpairedQuotesRule::english()));
+    rules.push(Box::new(word_repeat::WordRepeatRule::english()));
     rules.push(Box::new(avs_an::AvsAnRule::new(assets)?));
     // `EnglishSpecificCaseRule("/en/specific_case.txt")`.
     rules.push(Box::new(specific_case::SpecificCaseRule::english(

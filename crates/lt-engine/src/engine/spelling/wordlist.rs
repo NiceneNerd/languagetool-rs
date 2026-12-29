@@ -109,6 +109,44 @@ pub fn speller_lines(content: &str) -> Vec<String> {
     lines
 }
 
+/// `English.prepareLineForSpeller`: lines with `+` (the morfologik
+/// separator) are dropped, and of the tagged lines only the `NN*`/`JJ*`
+/// ones keep their word.
+pub fn prepare_line_for_speller_en(line: &str) -> String {
+    if line.contains('+') {
+        // while the morfologik separator is "+", multiwords with '+' can
+        // cause undesired results
+        return String::new();
+    }
+    let parts = java_split_any(line, &['#']);
+    let form_tag = java_split_any(parts.first().copied().unwrap_or(""), &['\t']);
+    let form = java_trim(form_tag.first().copied().unwrap_or(""));
+    if form_tag.len() > 1 {
+        let tag = java_trim(form_tag[1]);
+        if tag.starts_with("NN") || tag.starts_with("JJ") {
+            return form.to_string();
+        }
+        return String::new();
+    }
+    line.to_string()
+}
+
+/// `MorfologikMultiSpeller.getLines` with the English line preparation.
+pub fn speller_lines_en(content: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for original in java_lines(content) {
+        let line = prepare_line_for_speller_en(original);
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let line = java_trim(java_split_any(&line, &['#']).first().copied().unwrap_or(""));
+        if !line.is_empty() {
+            lines.push(line.to_string());
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

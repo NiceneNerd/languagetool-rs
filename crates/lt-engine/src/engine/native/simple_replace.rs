@@ -398,8 +398,8 @@ impl SimpleReplaceRule {
                             let key = original_str.to_lowercase();
                             if let Some(replacements) = self.full_space.get(&key) {
                                 self.create_match(
-                                    rule, &mut matches, replacements, start_index, end_index,
-                                    &original_str, sentence, &tokens,
+                                    rule, &mut matches, replacements, sent_start, start_index,
+                                    end_index, &original_str, sentence, &tokens,
                                 );
                             }
                         }
@@ -423,8 +423,8 @@ impl SimpleReplaceRule {
                         let key = original_str.to_lowercase();
                         if let Some(replacements) = self.full_no_space.get(&key) {
                             self.create_match(
-                                rule, &mut matches, replacements, start_index, end_index,
-                                &original_str, sentence, &tokens,
+                                rule, &mut matches, replacements, sent_start, start_index,
+                                end_index, &original_str, sentence, &tokens,
                             );
                         }
                         end_index += 1;
@@ -443,6 +443,7 @@ impl SimpleReplaceRule {
         rule: usize,
         matches: &mut Vec<RuleMatch>,
         replacements: &[String],
+        sent_start: usize,
         start_index: usize,
         end_index: usize,
         original_str: &str,
@@ -468,8 +469,7 @@ impl SimpleReplaceRule {
         for repl in replacements {
             let mut final_repl = repl.clone();
             if !first_word_in_sugg_is_camel_case
-                && (tokens[start_index].is_sent_start
-                    || (is_capitalized && !tokens[start_index].whitespace_before))
+                && (sent_start == start_index || is_capitalized)
             {
                 // `sentStart == startIndex`: the sentence's first word
                 final_repl = strtools::uppercase_first_char(repl);

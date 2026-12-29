@@ -37,7 +37,7 @@ use super::strings::{
     split_camel_case, split_digits_at_end,
 };
 use super::urls::{is_email, is_url};
-use super::wordlist::{load_words, read_resource, speller_lines};
+use super::wordlist::{load_words, read_resource, speller_lines, speller_lines_en};
 use super::Tokenize;
 use crate::morfologik::Dictionary;
 use crate::re::{self, Flags, Regex};
@@ -456,7 +456,7 @@ impl FrenchSpellerRule {
                 {
                     chained.push_str(content);
                 }
-                let lines = speller_lines(&chained);
+                let lines = speller_lines_en(&chained);
                 if lines.is_empty() {
                     Ok(None)
                 } else {

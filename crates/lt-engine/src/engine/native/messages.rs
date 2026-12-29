@@ -53,7 +53,7 @@ pub const MISSING_SPACE_AFTER_COMMA_EN: &str = "Put a space after the comma.";
 pub const NO_SPACE_BEFORE_EN: &str = "Don't put a space before the closing parenthesis.";
 pub const SPACE_AFTER_COMMA_EN: &str =
     "Put a space after the comma, but not before the comma.";
-pub const NO_SPACE_BEFORE_DOT_EN: &str = "Don't put a space before the period.";
+pub const NO_SPACE_BEFORE_DOT_EN: &str = "Don't put a space before the full stop.";
 pub const DESC_DOUBLE_PUNCT_EN: &str = "Use of two consecutive dots or commas";
 pub const DOUBLE_DOTS_SHORT_EN: &str = "Two consecutive dots";
 pub const DOUBLE_COMMAS_SHORT_EN: &str = "Two consecutive commas";
