@@ -24,6 +24,7 @@ use super::super::pattern::WordTagger;
 use super::super::rule::{RuleContext, RuleFilter, RuleMatch};
 use super::super::strtools;
 use super::super::token::{Reading, Readings, Sentence};
+use crate::morfologik::speller::Speller;
 use super::speller_rule::FrenchSpellerRule;
 use super::strings::{java_split, make_wrong, remove_diacritics};
 use super::Tokenize;
@@ -231,24 +232,61 @@ impl FindSuggestionsFilter {
         suggestions
     }
 
-    /// `getSpellingSuggestionsCached`.
-    fn spelling_suggestions_cached(&self, token: &str, is_tagged: bool) -> Arc<Vec<String>> {
-        let key = (token.to_string(), is_tagged);
-        if let Some(found) = self
-            .cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-        {
-            return found.clone();
-        }
-        let computed = Arc::new(self.spelling_suggestions(token, is_tagged));
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.len() >= 10_000 {
-            cache.clear();
-        }
-        cache.insert(key, computed.clone());
-        computed
+}
+
+impl RuleFilter for FindSuggestionsFilter {
+    fn accept(
+        &self,
+        m: RuleMatch,
+        args: &HashMap<String, String>,
+        pattern_token_pos: usize,
+        pattern_tokens: &[&Readings],
+        token_positions: &[usize],
+        sentence: &Sentence,
+        ctx: &RuleContext,
+    ) -> Option<RuleMatch> {
+        let provider = |word: &str, is_tagged: bool| self.spelling_suggestions(word, is_tagged);
+        find_suggestions_accept(
+            "fr", &provider, &self.tagger, m, args, pattern_tokens, sentence, ctx,
+        )
+    }
+}
+
+/// The English `org.languagetool.rules.en.FindSuggestionsFilter`: the
+/// suggestions are the similar words of the tagger's dictionary
+/// (`MorfologikSpeller("/en/english.dict")`).
+pub struct EnglishFindSuggestionsFilter {
+    env: Arc<super::super::filters::FilterEnv>,
+}
+
+impl EnglishFindSuggestionsFilter {
+    pub(crate) fn new(env: Arc<super::super::filters::FilterEnv>) -> Self {
+        Self { env }
+    }
+}
+
+impl RuleFilter for EnglishFindSuggestionsFilter {
+    fn accept(
+        &self,
+        m: RuleMatch,
+        args: &HashMap<String, String>,
+        pattern_token_pos: usize,
+        pattern_tokens: &[&Readings],
+        token_positions: &[usize],
+        sentence: &Sentence,
+        ctx: &RuleContext,
+    ) -> Option<RuleMatch> {
+        let dict = self.env.english_dict()?;
+        let tagger = self.env.english_tagger()?.clone();
+        let provider = |word: &str, _is_tagged: bool| {
+            // `MorfologikSpeller.findSimilarWords`: the replacement
+            // candidates of a fresh distance-1 speller.
+            let mut speller = Speller::with_edit_distance(dict, 1);
+            speller.find_similar_words(word)
+        };
+        find_suggestions_accept(
+            "en", &provider, &tagger, m, args, pattern_tokens, sentence, ctx,
+        )
     }
 }
 
@@ -287,17 +325,41 @@ fn get_position(from_str: &str, pattern_tokens: &[&Readings], m: &RuleMatch) -> 
     Some(i as usize - 1)
 }
 
-impl RuleFilter for FindSuggestionsFilter {
-    fn accept(
-        &self,
-        m: RuleMatch,
-        args: &HashMap<String, String>,
-        _pattern_token_pos: usize,
-        pattern_tokens: &[&Readings],
-        _token_positions: &[usize],
-        sentence: &Sentence,
-        ctx: &RuleContext,
-    ) -> Option<RuleMatch> {
+/// `getSpellingSuggestionsCached`.
+fn spelling_suggestions_cached(
+    namespace: &str,
+    provider: &dyn Fn(&str, bool) -> Vec<String>,
+    token: &str,
+    is_tagged: bool,
+) -> Arc<Vec<String>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, String, bool), Arc<Vec<String>>>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (namespace.to_string(), token.to_string(), is_tagged);
+    if let Some(found) = cache.get(&key) {
+        return found.clone();
+    }
+    let computed = Arc::new(provider(token, is_tagged));
+    if cache.len() >= 10_000 {
+        cache.clear();
+    }
+    cache.insert(key, computed.clone());
+    computed
+}
+
+/// `AbstractFindSuggestionsFilter.acceptRuleMatch`; `provider` is the
+/// class's `getSpellingSuggestions` (word, whether the word is tagged).
+pub(crate) fn find_suggestions_accept(
+    namespace: &str,
+    provider: &dyn Fn(&str, bool) -> Vec<String>,
+    tagger: &Arc<dyn WordTagger>,
+    m: RuleMatch,
+    args: &HashMap<String, String>,
+    pattern_tokens: &[&Readings],
+    sentence: &Sentence,
+    ctx: &RuleContext,
+) -> Option<RuleMatch> {
         let mut replacements: Vec<String> = Vec::new();
         let mut replacements2: Vec<String> = Vec::new();
         let word_from = args.get("wordFrom")?;
@@ -327,17 +389,17 @@ impl RuleFilter for FindSuggestionsFilter {
         let string_comparator = EditDistance::new(&word);
         let is_word_capitalized = strtools::is_capitalized_word(&word);
         let is_word_allupper = strtools::is_all_uppercase(&word);
-        if diacritics_mode && self.tagger.tag_word(&word).matches_pos_tag_regex(&desired) {
+        if diacritics_mode && tagger.tag_word(&word).matches_pos_tag_regex(&desired) {
             return None;
         }
         let regexp_pattern = match remove_suggestions_regexp {
             Some(r) => Some(re::compile(r, Flags::default()).ok()?),
             None => None,
         };
-        let suggestions = self.spelling_suggestions_cached(&word, word_is_tagged);
+        let suggestions = spelling_suggestions_cached(namespace, provider, &word, word_is_tagged);
         let mut used_priority_postag_pos = 0;
         for suggestion in suggestions.iter() {
-            let analyzed_suggestion = self.tagger.tag_word(&clean_suggestion(suggestion));
+            let analyzed_suggestion = tagger.tag_word(&clean_suggestion(suggestion));
             if replacements.len() >= 2 * MAX_SUGGESTIONS {
                 continue;
             }
@@ -507,7 +569,6 @@ impl RuleFilter for FindSuggestionsFilter {
         }
         rule_match.original_error_str = m.original_error_str;
         Some(rule_match)
-    }
 }
 
 /// `synth.synthesize(token, desiredPostag, true)`.

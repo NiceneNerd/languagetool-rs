@@ -253,6 +253,8 @@ pub(crate) struct FilterEnv {
     multitoken_filter: OnceLock<Arc<dyn RuleFilter>>,
     /// The language's spelling rule (`getDefaultSpellingRule`).
     speller: OnceLock<Arc<dyn SpellChecker>>,
+    /// The English tagger dictionary, for `FindSuggestionsFilter`.
+    english_dict: OnceLock<Arc<crate::morfologik::Dictionary>>,
     /// The language's word tokenizer.
     word_tokenizer: OnceLock<WordTokenizer>,
     /// `year * 10000 + month * 100 + day`, 0 for the system clock.
@@ -282,6 +284,10 @@ impl FilterEnv {
 
     pub(crate) fn speller(&self) -> Option<&Arc<dyn SpellChecker>> {
         self.speller.get()
+    }
+
+    pub(crate) fn english_dict(&self) -> Option<&Arc<crate::morfologik::Dictionary>> {
+        self.english_dict.get()
     }
 
     pub(crate) fn tokenize(&self, text: &str) -> Option<Vec<String>> {
@@ -455,6 +461,9 @@ impl EnglishFilters {
                 Arc::new(suppress::SuppressIfAnyRuleMatchesFilter::new(env()))
             }
             "EnglishNumberInWordFilter" => Arc::new(number_in_word::NumberInWordFilter),
+            "FindSuggestionsFilter" => Arc::new(
+                super::spelling::filters::EnglishFindSuggestionsFilter::new(env()),
+            ),
                         "UnderlineSpacesFilter" => Arc::new(underline_spaces::UnderlineSpacesFilter),
                         "OrdinalSuffixFilter" => Arc::new(ordinal_suffix::OrdinalSuffixFilter),
                         "RegexAntiPatternFilter" => Arc::new(regex_anti_pattern::RegexAntiPatternFilter),
@@ -486,6 +495,11 @@ impl EnglishFilters {
     /// The language's word tokenizer.
     pub fn set_word_tokenizer(&self, tokenizer: WordTokenizer) {
         let _ = self.env.word_tokenizer.set(tokenizer);
+    }
+
+    /// The English tagger dictionary.
+    pub fn set_english_dict(&self, dict: Arc<crate::morfologik::Dictionary>) {
+        let _ = self.env.english_dict.set(dict);
     }
 
     /// How filters analyse a text (`JLanguageTool.analyzeText`). Only the

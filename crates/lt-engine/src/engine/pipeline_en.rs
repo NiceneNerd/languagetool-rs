@@ -38,6 +38,9 @@ pub struct EnglishAnalysis {
     pub chunker: Option<Arc<EnglishChunker>>,
     /// What the disambiguation rules' filters see (the English tagger).
     pub ctx: RuleContext,
+    /// The tagger's morfologik dictionary (`english.dict`), the one
+    /// `FindSuggestionsFilter` builds its speller on.
+    pub tagger_dict: Arc<Dictionary>,
 }
 
 impl EnglishAnalysis {
@@ -134,6 +137,7 @@ pub fn load_english_analysis(dir: &Path) -> io::Result<EnglishAnalysis> {
         disambiguator,
         chunker,
         ctx,
+        tagger_dict: dictionary,
     })
 }
 
@@ -163,6 +167,7 @@ impl English {
             disambiguator,
             chunker,
             ctx,
+            tagger_dict,
         } = analysis;
         let synthesizer = Arc::new(EnglishSynthesizer::load(dir)?);
         let synth_dyn: Arc<dyn super::pattern::Synthesizer> = synthesizer;
@@ -191,6 +196,7 @@ impl English {
             .map(Arc::new);
         let filters = EnglishFilters::new();
         filters.set_english_tagger(tagger);
+        filters.set_english_dict(tagger_dict);
         filters.set_word_tokenizer(word_tokenizer);
         if let Some(rule) = &spelling_native {
             let mt = Arc::new(super::spelling::MultitokenSpellerFilter::new(Arc::new(
