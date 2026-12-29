@@ -1,4 +1,5 @@
-//! Port of `org.languagetool.rules.fr.FrenchNumberInWordFilter`
+//! Port of `org.languagetool.rules.fr.FrenchNumberInWordFilter` and
+//! `org.languagetool.rules.en.EnglishNumberInWordFilter`
 //! (`org.languagetool.rules.AbstractNumberInWordFilter`): for a word with a
 //! digit typed in it ("b0njour", "bon1jour"), proposes the word with `0`
 //! read as `o` and the word without its digits, when the speller knows them.
@@ -12,9 +13,9 @@ use std::collections::HashMap;
 use crate::engine::rule::{RuleContext, RuleFilter, RuleMatch};
 use crate::engine::token::{Readings, Sentence};
 
-pub(crate) struct FrenchNumberInWordFilter;
+pub(crate) struct NumberInWordFilter;
 
-impl RuleFilter for FrenchNumberInWordFilter {
+impl RuleFilter for NumberInWordFilter {
     fn accept(
         &self,
         mut m: RuleMatch,
@@ -76,7 +77,7 @@ mod tests {
         }
         let s = sentence(&[(word, &[])]);
         let m = match_over(&s, 1, 1, "");
-        FrenchNumberInWordFilter
+        NumberInWordFilter
             .accept(
                 m,
                 &args(&[("word", word)]),

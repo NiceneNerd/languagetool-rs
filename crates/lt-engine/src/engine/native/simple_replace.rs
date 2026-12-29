@@ -19,7 +19,7 @@ use super::super::strtools;
 use super::super::token::{Sentence, SENTENCE_START, Readings};
 use super::{
     java_split, java_trim, rule_info, rule_match, to_id, Category, SpecificIdRule, SpecificIds,
-    TYPOS,
+    TYPOS, TYPOS_EN,
 };
 
 pub struct SimpleReplaceRule {
@@ -37,6 +37,11 @@ pub struct SimpleReplaceRule {
     /// `AbstractSimpleReplaceRule2` semantics: multi-word entries matched
     /// across tokens, case-insensitive keys, no is-tagged skip.
     multitoken_matching: bool,
+    /// `isCaseSensitive` (the single-token path): keys match exactly and
+    /// the suggestions keep the case of the data.
+    case_sensitive: bool,
+    /// `ignoreTaggedWords` (the single-token path).
+    ignore_tagged_words: bool,
     /// `mStartSpace`: first word of a multi-word entry → its token count.
     start_space: HashMap<String, usize>,
     /// `mFullSpace`: multi-word key (lower-cased) → replacements.
@@ -147,10 +152,58 @@ impl SimpleReplaceRule {
                 separator: separator.to_string(),
                 short_message: short_message.to_string(),
                 multitoken_matching: true,
+                case_sensitive: false,
+                ignore_tagged_words: false,
                 start_space,
                 full_space,
                 start_no_space,
                 full_no_space,
+            },
+            rules,
+        ))
+    }
+
+    /// The English contraction spelling rule (`EN_CONTRACTION_SPELLING`)
+    /// over `contractions.txt` (`ContractionSpellingRule`): the old
+    /// single-token `AbstractSimpleReplaceRule`, case-sensitive, lemmas not
+    /// checked, tagged words not skipped.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_contraction(
+        files: &[&str],
+    ) -> Result<(SimpleReplaceRule, Vec<SpecificIdRule>), String> {
+        let mut wrong_words = HashMap::new();
+        let mut order = Vec::new();
+        for text in files {
+            load_words(text, &mut wrong_words, &mut order)?;
+        }
+        let info = rule_info(
+            "EN_CONTRACTION_SPELLING",
+            "Spelling of English contractions",
+            &TYPOS_EN,
+            "misspelling",
+        );
+        // No sub-rule ids: `ContractionSpellingRule` does not call
+        // `useSubRuleSpecificIds`.
+        let _ = order;
+        let ids = SpecificIds {
+            by_key: HashMap::new(),
+        };
+        let rules = Vec::new();
+        Ok((
+            SimpleReplaceRule {
+                info,
+                wrong_words,
+                ids,
+                message_template: "Possible spelling mistake found.".to_string(),
+                separator: ", ".to_string(),
+                short_message: "Spelling mistake".to_string(),
+                multitoken_matching: false,
+                case_sensitive: true,
+                ignore_tagged_words: false,
+                start_space: HashMap::new(),
+                full_space: HashMap::new(),
+                start_no_space: HashMap::new(),
+                full_no_space: HashMap::new(),
             },
             rules,
         ))
@@ -187,6 +240,8 @@ impl SimpleReplaceRule {
                 separator: ", ".to_string(),
                 short_message: "Mot incorrect".to_string(),
                 multitoken_matching: false,
+                case_sensitive: false,
+                ignore_tagged_words: true,
                 start_space: HashMap::new(),
                 full_space: HashMap::new(),
                 start_no_space: HashMap::new(),
@@ -217,27 +272,29 @@ impl NativeRule for SimpleReplaceRule {
 }
 
 impl SimpleReplaceRule {
-    /// The French path: single tokens, tagged tokens skipped.
+    /// The single-token path (`AbstractSimpleReplaceRule`): the French rule
+    /// skips tagged tokens, the English contraction rule does not.
     fn match_sentence_single_impl(&self, rule: usize, sentence: &Sentence) -> Vec<RuleMatch> {
         let mut matches = Vec::new();
         for i in 0..sentence.len() {
             let token = sentence.tok(i);
-            // The rule is mostly about spelling: it skips what the speller
-            // skips, and the words the tagger knows.
             if token.readings[0].pos() == Some(SENTENCE_START)
                 || token.immunized
                 || token.ignored_by_speller
-                || token.is_tagged()
+                || (self.ignore_tagged_words && token.is_tagged())
             {
                 continue;
             }
             let original: &str = &token.token;
             let (key, possible_replacements) = match self.wrong_words.get_key_value(original) {
                 Some(found) => found,
-                None => match self.wrong_words.get_key_value(&original.to_lowercase()) {
-                    Some(found) => found,
-                    None => continue,
-                },
+                None if !self.case_sensitive => {
+                    match self.wrong_words.get_key_value(&original.to_lowercase()) {
+                        Some(found) => found,
+                        None => continue,
+                    }
+                }
+                None => continue,
             };
             let mut replacements: Vec<String> = if strtools::is_all_uppercase(original) {
                 possible_replacements
@@ -254,8 +311,9 @@ impl SimpleReplaceRule {
                 continue;
             }
             // The message quotes the suggestions; the case of the
-            // replacements follows the wrong word's.
-            if strtools::starts_with_uppercase(original) {
+            // replacements follows the wrong word's (case-insensitive
+            // rules only).
+            if !self.case_sensitive && strtools::starts_with_uppercase(original) {
                 for replacement in &mut replacements {
                     *replacement = strtools::uppercase_first_char(replacement);
                 }
@@ -276,8 +334,9 @@ impl SimpleReplaceRule {
                 .message_template
                 .replace("$match", original)
                 .replace("$suggestions", &suggestions);
+            let _ = key;
             matches.extend(rule_match(
-                self.ids.rule_index(rule, key),
+                self.ids.rule_index(rule, &to_id(original)),
                 token.start_pos,
                 token.end_pos(),
                 &message,
@@ -449,9 +508,8 @@ impl SimpleReplaceRule {
             .message_template
             .replace("$match", &original_for_msg)
             .replace("$suggestions", &suggestions);
-        let key = original_for_msg.to_lowercase();
         matches.extend(rule_match(
-            self.ids.rule_index(rule, &key),
+            self.ids.rule_index(rule, &to_id(&original_for_msg)),
             tokens[start_index].start_pos,
             tokens[end_index].end_pos(),
             &message,

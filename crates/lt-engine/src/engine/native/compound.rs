@@ -21,6 +21,9 @@ use super::{
     is_java_digit, java_split, java_trim, rule_info, rule_match, to_id, SpecificIdRule,
     SpecificIds, MISC,
 };
+use std::sync::Arc;
+
+use super::super::pattern::SpellChecker;
 
 /// `AbstractCompoundRule.MAX_TERMS`: the most parts a compound may have.
 const MAX_TERMS: usize = 5;
@@ -111,6 +114,9 @@ pub struct CompoundRule {
     short_message: &'static str,
     /// The first word of a sentence is looked up without its capital.
     sentence_starts_with_upper_case: bool,
+    /// The English spelling rule, for `isCorrectSpell` (`AbstractCompoundRule
+    /// .isMisspelled` is the base no-op for the other languages).
+    spelling: Option<Arc<dyn SpellChecker>>,
 }
 
 /// A token waiting in the queue of the last [`MAX_TERMS`] tokens.
@@ -126,7 +132,10 @@ struct Queued<'a> {
 impl CompoundRule {
     /// The English rule (`EN_COMPOUNDS`) over the text of `compounds.txt`,
     /// and the rules its matches are reported under.
-    pub fn english(compounds: &str) -> Result<(CompoundRule, Vec<SpecificIdRule>), String> {
+    pub fn english(
+        compounds: &str,
+        spelling: Option<Arc<dyn SpellChecker>>,
+    ) -> Result<(CompoundRule, Vec<SpecificIdRule>), String> {
         let data = CompoundRuleData::parse(compounds)?;
         let info = rule_info(
             "EN_COMPOUNDS",
@@ -151,6 +160,7 @@ impl CompoundRule {
             with_or_without_hyphen_message: "This expression is normally spelled as one or with a hyphen.",
             short_message: "Compound",
             sentence_starts_with_upper_case: true,
+            spelling,
         };
         Ok((rule, rules))
     }
@@ -183,6 +193,7 @@ impl CompoundRule {
             with_or_without_hyphen_message: "Écrivez avec un mot seul ou avec trait d’union.",
             short_message: "Erreur de trait d’union",
             sentence_starts_with_upper_case: true,
+            spelling: None,
         };
         Ok((rule, rules))
     }
@@ -239,7 +250,8 @@ impl CompoundRule {
     }
 
     /// `filterReplacements`: drop the suggestions equal to the text and the
-    /// misspelt ones.
+    /// misspelt ones. The English rule checks them against the spelling
+    /// rule (`isCorrectSpell`).
     fn filter_replacements(
         &self,
         replacements: Vec<String>,
@@ -249,7 +261,14 @@ impl CompoundRule {
         let mut kept = Vec::with_capacity(replacements.len());
         for replacement in replacements {
             let replacement = collapse_dashes(&replacement);
-            if replacement != original && !self.is_misspelled(&replacement, ctx) {
+            if replacement == original {
+                continue;
+            }
+            if let Some(spelling) = &self.spelling {
+                if !spelling.is_misspelled(&replacement) {
+                    kept.push(replacement);
+                }
+            } else if !self.is_misspelled(&replacement, ctx) {
                 kept.push(replacement);
             }
         }

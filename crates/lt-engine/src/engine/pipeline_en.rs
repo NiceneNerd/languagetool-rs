@@ -165,35 +165,50 @@ impl English {
             ctx,
         } = analysis;
         let synthesizer = Arc::new(EnglishSynthesizer::load(dir)?);
+        let synth_dyn: Arc<dyn super::pattern::Synthesizer> = synthesizer;
         let mut ctx = ctx;
-        ctx.lang.synthesizer = Some(synthesizer as Arc<dyn super::pattern::Synthesizer>);
+        ctx.lang.synthesizer = Some(synth_dyn.clone());
         let mut rules: Vec<CheckRule> = Vec::new();
         let analyzer_for_speller = analyzer.clone();
-        let tokenize: super::spelling::Tokenize =
+        let word_tokenizer: super::filters::WordTokenizer =
             Arc::new(move |text: &str| analyzer_for_speller.word_tokenizer().tokenize(text));
-        // The spelling rule must load first: its filters (the multitoken
-        // speller) are used by the rule files.
-        let spelling_native = super::spelling::speller_rule::FrenchSpellerRule::load_english(dir, tokenize)
-            .ok()
-            .map(Arc::new);
-        let filters = EnglishFilters::new();
+        let tokenize: super::spelling::Tokenize = word_tokenizer.clone();
         let tagger = ctx
             .lang
             .tagger
             .clone()
             .expect("English tagger in the context");
+        // The spelling rule must load first: its filters (the multitoken
+        // speller) are used by the rule files.
+        let spelling_native =
+            super::spelling::speller_rule::FrenchSpellerRule::load_english(
+                dir,
+                tokenize,
+                tagger.clone(),
+                synth_dyn,
+            )
+            .ok()
+            .map(Arc::new);
+        let filters = EnglishFilters::new();
         filters.set_english_tagger(tagger);
+        filters.set_word_tokenizer(word_tokenizer);
         if let Some(rule) = &spelling_native {
             let mt = Arc::new(super::spelling::MultitokenSpellerFilter::new(Arc::new(
                 super::spelling::MultitokenSpeller::english(dir, rule.clone()),
             )));
             filters.set_multitoken(mt);
         }
+        let spell_checker: Option<std::sync::Arc<dyn super::pattern::SpellChecker>> =
+            spelling_native.clone().map(|r| r as _);
+        if let Some(speller) = &spell_checker {
+            filters.set_speller(speller.clone());
+            ctx.lang.speller = Some(speller.clone());
+        }
         let spelling_native = spelling_native.map(|r| {
             Box::new(super::spelling::speller_rule::EnglishSpellerNativeRule(r))
                 as Box<dyn super::checker::NativeRule>
         });
-        let native_rules = native::english_native_rules(dir, spelling_native)?;
+        let native_rules = native::english_native_rules(dir, spelling_native, spell_checker)?;
         rules.extend(native_rules.into_iter().map(CheckRule::Native));
         let factory = |class: &str| filters.filter(class);
         let mut grammar_rules: Vec<GrammarRule> = Vec::new();

@@ -33,6 +33,7 @@ pub mod question_whitespace;
 pub mod repeated_words;
 pub mod sentence_whitespace;
 pub mod simple_replace;
+pub mod specific_case;
 pub mod unpaired_brackets;
 pub mod uppercase_sentence_start;
 
@@ -104,6 +105,7 @@ pub fn french_native_rules(
 pub fn english_native_rules(
     assets: &Path,
     speller: Option<Box<dyn NativeRule>>,
+    spelling: Option<std::sync::Arc<dyn super::pattern::SpellChecker>>,
 ) -> io::Result<Vec<Box<dyn NativeRule>>> {
     let read = |name: &str| std::fs::read_to_string(assets.join(name));
     let read_optional = |name: &str| match std::fs::read_to_string(assets.join(name)) {
@@ -136,9 +138,19 @@ pub fn english_native_rules(
     rules.push(Box::new(long_paragraph::LongParagraphRule::new()));
     rules.push(Box::new(unpaired_quotes::GenericUnpairedQuotesRule::english()));
     rules.push(Box::new(avs_an::AvsAnRule::new(assets)?));
+    // `EnglishSpecificCaseRule("/en/specific_case.txt")`.
+    rules.push(Box::new(specific_case::SpecificCaseRule::english(
+        &assets.join("specific_case.txt"),
+    )?));
     let (compound, ids) =
-        compound::CompoundRule::english(&read("compounds.txt")?).map_err(invalid)?;
+        compound::CompoundRule::english(&read("compounds.txt")?, spelling).map_err(invalid)?;
     rules.push(Box::new(compound));
+    rules.extend(ids.into_iter().map(|r| Box::new(r) as Box<dyn NativeRule>));
+    // `ContractionSpellingRule("/en/contractions.txt")`.
+    let (contraction, ids) =
+        simple_replace::SimpleReplaceRule::new_contraction(&[&read("contractions.txt")?])
+            .map_err(invalid)?;
+    rules.push(Box::new(contraction));
     rules.extend(ids.into_iter().map(|r| Box::new(r) as Box<dyn NativeRule>));
     let (replace, ids) = simple_replace::SimpleReplaceRule::new_specific(
         "EN_SIMPLE_REPLACE",
@@ -317,7 +329,9 @@ pub(crate) struct SpecificIds {
 
 impl SpecificIds {
     /// `keys` with the id and description of each; keys that share an id
-    /// share the rule (and the description of the first).
+    /// share the rule (and the description of the first). Keys are
+    /// registered both as written and in their `toId` form, so a matched
+    /// text finds its rule in any case (`toId(getId() + "_" + text)`).
     pub(crate) fn new(
         keys: impl Iterator<Item = (String, String, String)>,
         parent: &RuleInfo,
@@ -330,7 +344,8 @@ impl SpecificIds {
                 rules.push(SpecificIdRule::new(id, description, parent));
                 rules.len() - 1
             });
-            by_key.insert(key, index);
+            by_key.insert(key.clone(), index);
+            by_key.entry(to_id(&key)).or_insert(index);
         }
         (SpecificIds { by_key }, rules)
     }

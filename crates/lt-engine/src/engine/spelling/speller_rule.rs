@@ -26,10 +26,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::super::checker::NativeRule;
-use super::super::pattern::{SpellChecker, WordTagger};
+use super::super::pattern::{SpellChecker, Synthesizer, WordTagger};
 use super::super::rule::{is_punctuation_mark, RuleContext, RuleInfo, RuleMatch};
 use super::super::strtools;
-use super::super::token::{Readings, Sentence};
+use super::super::token::{Readings, Reading, Sentence};
 use super::fsa_builder::fsa_from_lines;
 use super::morfologik_speller::MorfologikMultiSpeller;
 use super::strings::{
@@ -278,11 +278,13 @@ pub struct FrenchSpellerRule {
     /// `ignoreWordsWithLength`: words up to this length are never flagged
     /// (`isIgnoredNoCase`).
     ignore_words_with_length: usize,
-    message: String,
-    short_message: String,
     /// `lcDoNotSuggestWords` + the British-English map, for English.
     no_suggest: HashSet<String>,
     british: HashMap<String, String>,
+    /// The synthesizer, for `getIrregularFormsOrNull` (English only).
+    synth: Option<Arc<dyn Synthesizer>>,
+    message: String,
+    short_message: String,
     /// `calcSpellerSuggestions` results, by word.
     suggestions: Mutex<HashMap<String, Arc<Vec<String>>>>,
 }
@@ -292,6 +294,8 @@ struct Pending {
     from: usize,
     to: usize,
     suggestions: Vec<String>,
+    /// A specific message (`addFormsToFirstMatch`/`replaceFormsOfFirstMatch`).
+    message: Option<String>,
 }
 
 impl FrenchSpellerRule {
@@ -397,6 +401,7 @@ impl FrenchSpellerRule {
             short_message: "Faute de frappe".to_string(),
             no_suggest: HashSet::new(),
             british: HashMap::new(),
+            synth: None,
             suggestions: Mutex::new(HashMap::new()),
         };
         for (line, tokens) in ignore_words.into_iter().zip(tokenized) {
@@ -414,7 +419,12 @@ impl FrenchSpellerRule {
     /// `hunspell/en_US.dict`, the word lists the `hunspell/` ones plus
     /// `multiwords.txt` and `spelling_en-US.txt`, and tagged words are
     /// spelled too (`ignoreTaggedWords` is not set).
-    pub fn load_english(assets: &Path, tokenize: Tokenize) -> std::io::Result<FrenchSpellerRule> {
+    pub fn load_english(
+        assets: &Path,
+        tokenize: Tokenize,
+        tagger: Arc<dyn WordTagger>,
+        synth: Arc<dyn Synthesizer>,
+    ) -> std::io::Result<FrenchSpellerRule> {
         let read = |name: &str| read_resource(&assets.join(name));
         let dictionary = Arc::new(Dictionary::load(
             assets.join("hunspell/en_US.dict"),
@@ -492,7 +502,7 @@ impl FrenchSpellerRule {
             words_to_be_ignored: HashSet::new(),
             words_to_be_prohibited: HashSet::new(),
             phrases: IgnoredPhrases::default(),
-            tagger: Arc::new(crate::engine::tagger_en::EnglishTagger::empty()),
+            tagger,
             tokenize,
             converts_case,
             ignore_tagged_words: false,
@@ -503,6 +513,7 @@ impl FrenchSpellerRule {
             short_message: "Spelling mistake".to_string(),
             no_suggest: HashSet::new(),
             british: HashMap::new(),
+            synth: Some(synth),
             suggestions: Mutex::new(HashMap::new()),
         };
         for (line, tokens) in ignore_words.into_iter().zip(tokenized) {
@@ -523,7 +534,11 @@ impl FrenchSpellerRule {
             "screens hares", "screens hared", "screens haring", "in flight", "in car",
             "client side", "server side", "worry some", "skillet", "skillets", "code named",
             "code naming", "in house", "back office", "faggot", "faggots", "fuckable", "fuck",
-            "fucker", "fuckhead", "fuckheads",
+            "fucker", "fuckhead", "fuckheads", "horseshit", "kraut", "krauts", "blackie",
+            "blackies", "motherfucker", "motherfuckers", "motherfucking", "nigga", "niggas",
+            "niggaz", "negro", "nigger", "nigger lip", "nigger lips", "niggers", "shit", "shits",
+            "shitfaced", "shithead", "shitheads", "shitload", "shitted", "shitting", "shitty",
+            "wop", "wops", "niggard", "niggardly",
         ]
         .into_iter()
         .map(str::to_string)
@@ -702,7 +717,7 @@ impl FrenchSpellerRule {
                 to_pos: m.to,
                 pattern_from: m.from,
                 pattern_to: m.to,
-                message: self.message.clone(),
+                message: m.message.unwrap_or_else(|| self.message.clone()),
                 short_message: self.short_message.clone(),
                 suggestions: m.suggestions,
                 original_error_str: text[m.from..m.to].to_string(),
@@ -727,6 +742,7 @@ impl FrenchSpellerRule {
             from: prev_pos,
             to: pos + covered_word.len(),
             suggestions: vec![format!("{suggestion1} {suggestion2}").trim().to_string()],
+            message: None,
         }
     }
 
@@ -811,6 +827,7 @@ impl FrenchSpellerRule {
                                     from: prev_start_pos,
                                     to: start_pos + word.len(),
                                     suggestions: vec![sugg],
+                                    message: None,
                                 });
                                 before_suggestion_str = format!("{prev_word} ");
                             }
@@ -879,6 +896,7 @@ impl FrenchSpellerRule {
                                     from: start_pos,
                                     to: next_start_pos + next_word.len(),
                                     suggestions: vec![sugg],
+                                    message: None,
                                 });
                                 after_suggestion_str = format!(" {next_word}");
                             }
@@ -895,6 +913,7 @@ impl FrenchSpellerRule {
             from: start_pos,
             to: start_pos + word.len(),
             suggestions: Vec::new(),
+            message: None,
         });
 
         let mut prevent_further_suggestions = false;
@@ -933,7 +952,36 @@ impl FrenchSpellerRule {
             }
         }
         if !self.french_suggestion_order {
-            // `AbstractEnglishSpellerRule`: cleanSuggestions, applied lazily.
+            // `AbstractEnglishSpellerRule.getRuleMatches`: the irregular-forms
+            // and other-variant handling has precedence.
+            if let Some((baseform, pos_name, form_name, forms)) = self.irregular_forms(word) {
+                rule_match.message = Some(format!(
+                    "Possible spelling mistake. Did you mean <suggestion>{}</suggestion>, the {} form of the {} '{}'?",
+                    forms[0], form_name, pos_name, baseform
+                ));
+                // `addFormsToFirstMatch`: the forms come first, deduped
+                // keeping the first occurrence.
+                let mut deduped: Vec<String> =
+                    Vec::with_capacity(forms.len() + rule_match.suggestions.len());
+                for suggestion in forms.into_iter().chain(rule_match.suggestions.drain(..)) {
+                    if !deduped.contains(&suggestion) {
+                        deduped.push(suggestion);
+                    }
+                }
+                rule_match.suggestions = deduped;
+            } else if let Some(variant) = self.british.get(&word.to_lowercase()) {
+                // `replaceFormsOfFirstMatch`: the variant suggestion replaces
+                // all others.
+                rule_match.message =
+                    Some(format!("Possible spelling mistake. '{word}' is British English."));
+                let suggestion = if strtools::starts_with_uppercase(word) {
+                    strtools::uppercase_first_char(variant)
+                } else {
+                    variant.clone()
+                };
+                rule_match.suggestions = vec![suggestion];
+            }
+            // `cleanSuggestions`, applied lazily.
             rule_match.suggestions.retain(Self::clean_suggestion_kept);
         }
         Some(rule_match)
@@ -985,6 +1033,10 @@ impl FrenchSpellerRule {
     }
 
     fn compute_speller_suggestions(&self, word: &str) -> Vec<String> {
+        let only_suggestions = Self::only_suggestions(word);
+        if !only_suggestions.is_empty() {
+            return only_suggestions;
+        }
         let words_of = |speller: &MorfologikMultiSpeller| -> Vec<String> {
             speller
                 .weighted_suggestions_from_default_dicts(word)
@@ -1005,28 +1057,308 @@ impl FrenchSpellerRule {
                 default_suggestions.extend(words_of(&self.speller3));
             }
         }
-        let top_suggestions = self.additional_top_suggestions(word);
+        // `addHyphenSuggestions`, then the curated top suggestions; both
+        // prepended.
+        let mut top_suggestions: Vec<String> = Vec::new();
+        if default_suggestions.is_empty() && word.contains('-') {
+            self.add_hyphen_suggestions(word, &mut top_suggestions);
+        }
+        top_suggestions.extend(self.additional_top_suggestions(word));
         default_suggestions.splice(0..0, top_suggestions);
         if default_suggestions.is_empty() {
             return Vec::new();
         }
-        // `filterSuggestions`: no prohibited word, no repeat. (Its handling of
-        // "Name s" needs the English proper noun tag and never applies.)
-        let mut filtered: Vec<String> = Vec::with_capacity(default_suggestions.len());
+        // `SpellingCheckRule.filterSuggestions`: no prohibited word; a
+        // "X s" candidate whose X is a proper noun becomes "X's" and "X",
+        // both moved to the front ("Michael s" → "Michael's").
+        let mut new_suggestions: Vec<String> = Vec::with_capacity(default_suggestions.len());
         for suggestion in default_suggestions {
-            if !self.is_prohibited(&suggestion) && !filtered.contains(&suggestion) {
+            if self.is_prohibited(&suggestion) {
+                continue;
+            }
+            if suggestion.ends_with(" s") {
+                let without_s = if strtools::utf16_len(&suggestion) > 3 {
+                    &suggestion[..suggestion.len() - " s".len()]
+                } else {
+                    ""
+                };
+                if self.is_proper_noun(without_s) {
+                    new_suggestions.insert(0, without_s.to_string());
+                    new_suggestions.insert(0, format!("{without_s}'s"));
+                    continue;
+                }
+            }
+            new_suggestions.push(suggestion);
+        }
+        // `filterDupes` + `filterNoSuggestWords` (English:
+        // `lcDoNotSuggestWords`).
+        let mut filtered: Vec<String> = Vec::with_capacity(new_suggestions.len());
+        for suggestion in new_suggestions {
+            if !filtered.contains(&suggestion)
+                && (self.french_suggestion_order
+                    || !self.no_suggest.contains(&suggestion.to_lowercase()))
+            {
                 filtered.push(suggestion);
             }
         }
         if self.french_suggestion_order {
             order_suggestions(filtered, word)
         } else {
+            // `AbstractEnglishSpellerRule.filterSuggestions`: drop the
+            // 'timezones'→'timezone s' artifacts.
+            let contains_token = re::compile(
+                ".* (b|c|d|e|f|g|h|j|k|l|m|n|o|p|q|r|s|t|v|w|y|z|ll|ve)",
+                Flags::default(),
+            )
+            .ok();
+            filtered.retain(|s| {
+                contains_token
+                    .as_ref()
+                    .is_none_or(|r| !r.is_full_match(s))
+            });
             filtered
+        }
+    }
+
+    /// `AbstractEnglishSpellerRule.getOnlySuggestions`: common misspellings
+    /// whose suggestion replaces all others. Each entry is the pattern from
+    /// the Java source, then either `replaceOnce(word, from, to)` or fixed
+    /// suggestions.
+    fn only_suggestions(word: &str) -> Vec<String> {
+        static TABLE: OnceLock<Vec<(Arc<Regex>, Only)>> = OnceLock::new();
+        enum Only {
+            Replace(&'static str, &'static str),
+            Fixed(&'static [&'static str]),
+        }
+        let table = TABLE.get_or_init(|| {
+            let entries: &[(&str, Only)] = &[
+                ("[Pp]rofileration", Only::Replace("rofileration", "roliferation")),
+                ("[Cc]emetary", Only::Replace("emetary", "emetery")),
+                ("[Cc]emetaries", Only::Replace("emetaries", "emeteries")),
+                ("[Bb]asicly", Only::Replace("asicly", "asically")),
+                ("[Bb]eleives?", Only::Replace("eleive", "elieve")),
+                ("[Bb]elives?", Only::Replace("elive", "elieve")),
+                ("[Bb]izzare", Only::Replace("izzare", "izarre")),
+                ("[Cc]ompletly", Only::Replace("ompletly", "ompletely")),
+                ("[Dd]issapears?", Only::Replace("issapear", "isappear")),
+                ("[Ff]arenheit", Only::Replace("arenheit", "ahrenheit")),
+                ("[Ff]reinds?", Only::Replace("reind", "riend")),
+                ("[Ii]ncidently", Only::Replace("ncidently", "ncidentally")),
+                ("[Ii]nterupts?", Only::Replace("nterupt", "nterrupt")),
+                ("[Ll]ollypops?", Only::Replace("ollypop", "ollipop")),
+                ("[Oo]cassions?", Only::Replace("cassion", "ccasion")),
+                ("[Oo]ccurances?", Only::Replace("ccurance", "ccurrence")),
+                ("[Pp]ersistant", Only::Replace("ersistant", "ersistent")),
+                ("[Pp]eices?", Only::Replace("eice", "iece")),
+                ("[Ss]eiges?", Only::Replace("eige", "iege")),
+                ("[Ss]upercedes?", Only::Replace("upercede", "upersede")),
+                ("[Tt]hreshholds?", Only::Replace("hreshhold", "hreshold")),
+                ("[Tt]ommorrows?", Only::Replace("ommorrow", "omorrow")),
+                ("[Tt]ounges?", Only::Replace("ounge", "ongue")),
+                ("[Ww]ierd", Only::Replace("ierd", "eird")),
+                ("[Ss]argent", Only::Replace("argent", "ergeant")),
+                ("swimmed", Only::Fixed(&["swam"])),
+                ("misspelt", Only::Fixed(&["misspelled"])),
+                ("[Ad]hoc", Only::Fixed(&["ad hoc"])),
+                ("[De]eactive", Only::Fixed(&["inactive"])),
+                ("[Hh]ubspot", Only::Fixed(&["HubSpot"])),
+                ("[Uu]rl", Only::Fixed(&["URL"])),
+                ("[Hh]ttp", Only::Fixed(&["HTTP"])),
+                ("[Hh]ttps", Only::Fixed(&["HTTPS"])),
+                ("[Ff]yi", Only::Fixed(&["FYI"])),
+                ("european", Only::Fixed(&["European"])),
+                ("europeans", Only::Fixed(&["Europeans"])),
+                ("[Dd]evops", Only::Fixed(&["DevOps"])),
+                ("microsoft", Only::Fixed(&["Microsoft"])),
+                ("[Ll]anguagetool", Only::Fixed(&["LanguageTool"])),
+                ("[hH]on[kg]kong", Only::Fixed(&["Hong Kong"])),
+                ("october", Only::Fixed(&["October"])),
+                ("september", Only::Fixed(&["September"])),
+                ("december", Only::Fixed(&["December"])),
+                ("november", Only::Fixed(&["November"])),
+                ("april", Only::Fixed(&["April"])),
+                ("afaik", Only::Fixed(&["AFAIK"])),
+                ("january", Only::Fixed(&["January"])),
+                ("[Aa]dmittingly", Only::Replace("dmittingly", "dmittedly")),
+                ("english", Only::Fixed(&["English"])),
+                ("spanish", Only::Fixed(&["Spanish"])),
+                ("undeterministic", Only::Fixed(&["nondeterministic"])),
+                ("[Ww]dyt", Only::Fixed(&["WDYT"])),
+                ("intransparent(ly)?", Only::Replace("in", "un")),
+                ("[UuIi]ncompliant", Only::Fixed(&["non-compliant"])),
+                ("ux", Only::Fixed(&["UX"])),
+                ("[Gg]itlab", Only::Fixed(&["GitLab"])),
+                ("[Bb]onafide", Only::Replace("onafide", "ona fide")),
+                ("[Aa]llright", Only::Replace("llright", "lright")),
+                ("[Aa]ddons?", Only::Replace("ddon", "dd-on")),
+                ("[Ww]hereever", Only::Replace("hereever", "herever")),
+                ("[Ww]hatsapp", Only::Fixed(&["WhatsApp"])),
+                ("[Uu]ninspirational", Only::Replace("ninspirational", "ninspiring")),
+                ("jetlagged", Only::Fixed(&["jet-lagged"])),
+                ("[Mm]acbooks?", Only::Replace("acbook", "acBook")),
+                ("[Ll]ikelyhood", Only::Replace("ikelyhood", "ikelihood")),
+                ("[Uu]necessary", Only::Replace("necessary", "nnecessary")),
+                ("[Ff]orseeable", Only::Replace("orseeable", "oreseeable")),
+                ("[Uu]nforseeable", Only::Replace("orseeable", "oreseeable")),
+                ("[Ff]orseeably", Only::Replace("orseeably", "oreseeably")),
+                ("[Uu]nforseeably", Only::Replace("orseeably", "oreseeably")),
+                ("[Qq]uill?bot", Only::Fixed(&["QuillBot"])),
+                ("QuilBot", Only::Fixed(&["QuillBot"])),
+                (
+                    "QuillBots|[Qq]uill?bots|QuilBots",
+                    Only::Fixed(&["QuillBot's", "QuillBot"]),
+                ),
+                ("tv", Only::Fixed(&["TV", "to"])),
+                ("[Jj]ist", Only::Fixed(&["just", "gist"])),
+            ];
+            entries
+                .iter()
+                .map(|(pattern, only)| {
+                    (
+                        re::compile(pattern, Flags::default()).expect("only-suggestions regex"),
+                        match only {
+                            Only::Replace(from, to) => Only::Replace(from, to),
+                            Only::Fixed(fixed) => Only::Fixed(fixed),
+                        },
+                    )
+                })
+                .collect()
+        });
+        for (pattern, only) in table {
+            if !pattern.is_full_match(word) {
+                continue;
+            }
+            return match only {
+                Only::Replace(from, to) => vec![word.replacen(from, to, 1)],
+                Only::Fixed(fixed) => fixed.iter().map(|s| s.to_string()).collect(),
+            };
+        }
+        Vec::new()
+    }
+
+    /// `SpellingCheckRule.isProperNoun`: any reading tagged `NNP`.
+    fn is_proper_noun(&self, word: &str) -> bool {
+        !word.is_empty()
+            && self
+                .tagger
+                .tag_word(word)
+                .readings
+                .iter()
+                .any(|r| r.pos() == Some("NNP"))
+    }
+
+    /// `AbstractEnglishSpellerRule.addHyphenSuggestions`: correct each part
+    /// of a hyphenated word, "assuming only one part of the hyphenated word
+    /// has a typo".
+    fn add_hyphen_suggestions(&self, word: &str, top_suggestions: &mut Vec<String>) {
+        let parts: Vec<&str> = word.split('-').collect();
+        for (i, part) in parts.iter().enumerate() {
+            if self.is_misspelled(part) {
+                let mut part_suggestions = self.speller1.suggestions(part);
+                if part_suggestions.is_empty() {
+                    part_suggestions = self.speller2.suggestions(part);
+                }
+                if let Some(first) = part_suggestions.first() {
+                    let suggestion = parts
+                        .iter()
+                        .enumerate()
+                        .map(|(j, p)| if j == i { first.clone() } else { (*p).to_string() })
+                        .collect::<Vec<_>>()
+                        .join("-");
+                    top_suggestions.push(suggestion);
+                }
+            }
+        }
+    }
+
+    /// `AbstractEnglishSpellerRule.getIrregularFormsOrNull`: the word looks
+    /// like an inflected form of a base the synthesizer knows (e.g. "flied"
+    /// for "fly"); the synthesized forms are suggested with a specific
+    /// message. Returns `(baseform, posName, formName, forms)`.
+    fn irregular_forms(&self, word: &str) -> Option<(String, String, String, Vec<String>)> {
+        const SPECS: [(&str, &[&str], &str, &str, &str); 6] = [
+            ("ed", &["ed"], "VBD", "verb", "past tense"),
+            ("ed", &["d"], "VBD", "verb", "past tense"),
+            ("s", &["s"], "NNS", "noun", "plural"),
+            ("es", &["es"], "NNS", "noun", "plural"),
+            ("er", &["er"], "JJR", "adjective", "comparative"),
+            ("est", &["est"], "JJS", "adjective", "superlative"),
+        ];
+        let synth = self.synth.as_ref()?;
+        for (word_suffix, suffixes, pos_tag, pos_name, form_name) in SPECS {
+            for suffix in suffixes {
+                if !word.ends_with(word_suffix) {
+                    continue;
+                }
+                // `word.substring(0, word.length() - suffix.length())`, the
+                // suffix being ASCII.
+                let base_form = &word[..word.len() - suffix.len()];
+                let token = Reading::from_strs(word, None, Some(base_form));
+                let mut result: Vec<String> = synth
+                    .synthesize(&token, pos_tag)
+                    .into_iter()
+                    // only accept suggestions that the spellchecker accepts
+                    .filter(|form| !self.speller1.is_misspelled(form))
+                    .collect();
+                Self::remove_first(&mut result, word);
+                Self::remove_first(&mut result, "badder");
+                Self::remove_first(&mut result, "baddest");
+                Self::remove_first(&mut result, "spake");
+                if !result.is_empty() {
+                    return Some((
+                        base_form.to_string(),
+                        pos_name.to_string(),
+                        form_name.to_string(),
+                        result,
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// `List.remove`: removes only the first occurrence.
+    fn remove_first(list: &mut Vec<String>, item: &str) {
+        if let Some(at) = list.iter().position(|x| x == item) {
+            list.remove(at);
         }
     }
 
     /// `MorfologikFrenchSpellerRule.getAdditionalTopSuggestionsString`.
     fn additional_top_suggestions(&self, word: &str) -> Vec<String> {
+        if !self.french_suggestion_order {
+            // `MorfologikAmericanSpellerRule.getAdditionalTopSuggestions`.
+            match word {
+                "automize" => return vec!["automate".to_string()],
+                "automized" => return vec!["automated".to_string()],
+                "automizing" => return vec!["automating".to_string()],
+                "automizes" => return vec!["automates".to_string()],
+                _ => {}
+            }
+            // `AbstractEnglishSpellerRule.getAdditionalTopSuggestions`.
+            let mut curated: Vec<String> = Vec::new();
+            if let Some((_, vals)) = super::top_suggestions::TOP_SUGGESTIONS
+                .iter()
+                .find(|(k, _)| *k == word)
+            {
+                curated.extend(vals.iter().map(|s| s.to_string()));
+            }
+            if let Some((_, vals)) = super::top_suggestions::TOP_SUGGESTIONS_IGNORE_CASE
+                .iter()
+                .find(|(k, _)| *k == word.to_lowercase())
+            {
+                curated.extend(vals.iter().map(|s| s.to_string()));
+            }
+            if curated.is_empty() && word.ends_with("ys") {
+                if let Ok(r) = re::Regex::new("ys$", Flags::default()) {
+                    let suggestion = r.replace_first(word, "ies");
+                    if !self.speller1.is_misspelled(&suggestion) {
+                        curated.push(suggestion);
+                    }
+                }
+            }
+            return curated;
+        }
         if word == "voulai" {
             return vec!["voulais".to_string(), "voulait".to_string()];
         }

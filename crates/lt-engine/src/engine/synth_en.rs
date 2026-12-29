@@ -235,8 +235,13 @@ impl EnglishSynthesizer {
         let _ = start;
     }
 
+    /// `EnglishSynthesizer.isException`: drop contractions like 've, 's, 're…
+    fn is_exception(w: &str) -> bool {
+        w.starts_with('\'') || EXCEPTIONS.contains(&w)
+    }
+
     fn remove_exceptions(results: &mut Vec<String>) {
-        results.retain(|w| !EXCEPTIONS.contains(&w.as_str()));
+        results.retain(|w| !Self::is_exception(w));
     }
 
     fn lowercase_first_char_if_capitalized(s: &str) -> String {

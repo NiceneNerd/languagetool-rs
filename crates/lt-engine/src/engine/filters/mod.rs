@@ -32,13 +32,14 @@ mod partial_pos;
 mod postponed_adjective;
 mod suggestions;
 mod suppress;
+mod suppress_misspelled;
 mod synthesizer;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::pattern::WordTagger;
+use super::pattern::{SpellChecker, WordTagger};
 use super::rule::{PatternRule, RuleContext, RuleFilter, RuleMatch};
 use super::token::{Reading, Readings, Sentence};
 use super::xmlrules::GrammarRule;
@@ -234,6 +235,10 @@ pub struct Today {
     pub day: u32,
 }
 
+/// The word tokenizer of the language, as filters need it
+/// (`language.getWordTokenizer()`).
+pub(crate) type WordTokenizer = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
 /// What the filters of one engine share.
 #[derive(Default)]
 pub(crate) struct FilterEnv {
@@ -242,6 +247,10 @@ pub(crate) struct FilterEnv {
     rules: OnceLock<Vec<PatternRule>>,
     english_tagger: OnceLock<Arc<dyn WordTagger>>,
     multitoken_filter: OnceLock<Arc<dyn RuleFilter>>,
+    /// The language's spelling rule (`getDefaultSpellingRule`).
+    speller: OnceLock<Arc<dyn SpellChecker>>,
+    /// The language's word tokenizer.
+    word_tokenizer: OnceLock<WordTokenizer>,
     /// `year * 10000 + month * 100 + day`, 0 for the system clock.
     today: AtomicI64,
     /// Verdicts of `WordWithDeterminerFilter.suggestionHasNoErrors`.
@@ -265,6 +274,14 @@ impl FilterEnv {
 
     pub(crate) fn english_tagger(&self) -> Option<&Arc<dyn WordTagger>> {
         self.english_tagger.get()
+    }
+
+    pub(crate) fn speller(&self) -> Option<&Arc<dyn SpellChecker>> {
+        self.speller.get()
+    }
+
+    pub(crate) fn tokenize(&self, text: &str) -> Option<Vec<String>> {
+        self.word_tokenizer.get().map(|t| t(text))
     }
 
     /// `Calendar.getInstance()`: the injected date, or the system's (UTC).
@@ -324,7 +341,7 @@ impl FrenchFilters {
             "InterrogativeVerbFilter" => Arc::new(interrogative::InterrogativeVerbFilter),
             "DateCheckFilter" => Arc::new(dates::DateCheckFilter::new(env())),
             "NewYearDateFilter" => Arc::new(dates::NewYearDateFilter::new(env())),
-            "FrenchNumberInWordFilter" => Arc::new(number_in_word::FrenchNumberInWordFilter),
+            "FrenchNumberInWordFilter" => Arc::new(number_in_word::NumberInWordFilter),
             "MakeContractionsFilter" => Arc::new(contractions::MakeContractionsFilter),
             "SuppressIfAnyRuleMatchesFilter" => {
                 Arc::new(suppress::SuppressIfAnyRuleMatchesFilter::new(env()))
@@ -433,6 +450,10 @@ impl EnglishFilters {
             "SuppressIfAnyRuleMatchesFilter" => {
                 Arc::new(suppress::SuppressIfAnyRuleMatchesFilter::new(env()))
             }
+            "EnglishNumberInWordFilter" => Arc::new(number_in_word::NumberInWordFilter),
+            "EnglishSuppressMisspelledSuggestionsFilter" => Arc::new(
+                suppress_misspelled::EnglishSuppressMisspelledSuggestionsFilter::new(env()),
+            ),
             "IsEnglishWordFilter" => Arc::new(english::IsEnglishWordFilter::new(env())),
             _ => return None,
         };
@@ -447,6 +468,16 @@ impl EnglishFilters {
     /// The `MultitokenSpellerFilter` of the English spelling rule.
     pub fn set_multitoken(&self, filter: Arc<dyn RuleFilter>) {
         let _ = self.env.multitoken_filter.set(filter);
+    }
+
+    /// The language's spelling rule, for the filters that consult it.
+    pub fn set_speller(&self, speller: Arc<dyn SpellChecker>) {
+        let _ = self.env.speller.set(speller);
+    }
+
+    /// The language's word tokenizer.
+    pub fn set_word_tokenizer(&self, tokenizer: WordTokenizer) {
+        let _ = self.env.word_tokenizer.set(tokenizer);
     }
 
     /// How filters analyse a text (`JLanguageTool.analyzeText`). Only the

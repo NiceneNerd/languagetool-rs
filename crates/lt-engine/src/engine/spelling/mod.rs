@@ -25,6 +25,7 @@ pub mod fsa_builder;
 pub mod morfologik_speller;
 pub mod multitoken;
 pub mod speller_rule;
+pub mod top_suggestions;
 pub mod stopgap;
 pub mod strings;
 pub mod urls;

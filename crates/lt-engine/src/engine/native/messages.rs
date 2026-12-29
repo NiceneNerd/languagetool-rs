@@ -60,7 +60,7 @@ pub const DOUBLE_COMMAS_SHORT_EN: &str = "Two consecutive commas";
 pub const TWO_DOTS_EN: &str = "Two consecutive dots";
 pub const TWO_COMMAS_EN: &str = "Two consecutive commas";
 pub const DESC_UNPAIRED_BRACKETS_EN: &str = "Unpaired brackets or quotes";
-pub const UNPAIRED_BRACKETS_EN: &str = "Unpaired symbol: ''{0}'' seems to be missing";
+pub const UNPAIRED_BRACKETS_EN: &str = "Unpaired symbol: '{0}' seems to be missing";
 pub const DESC_UPPERCASE_SENTENCE_EN: &str =
     "Checks that a sentence starts with an uppercase letter";
 pub const INCORRECT_CASE_EN: &str = "This sentence does not start with an uppercase letter.";
