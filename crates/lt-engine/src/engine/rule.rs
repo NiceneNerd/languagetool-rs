@@ -881,16 +881,23 @@ pub struct RegexRule {
     pub suggestion_matches: Vec<Match>,
     pub suggestion_matches_out_msg: Vec<Match>,
     pub filter: Option<FilterRef>,
+    pub filter_args: Option<String>,
 }
 
 /// `RegexPatternRule.MAX_SENT_LENGTH`.
 const MAX_SENT_LENGTH: usize = 2000;
 
 impl RegexRule {
-    pub fn match_sentence(&self, rule_index: usize, sentence: &Sentence) -> Vec<RuleMatch> {
+    pub fn match_sentence(
+        &self,
+        rule_index: usize,
+        sentence: &Sentence,
+        ctx: &RuleContext,
+    ) -> Vec<RuleMatch> {
         let mut out = Vec::new();
-        if self.filter.is_some() {
-            // Regex filters are not ported: stay silent rather than over-report.
+        if matches!(self.filter, Some(FilterRef::Unsupported(_))) {
+            // The Java class has no native counterpart: stay silent rather
+            // than over-report.
             return out;
         }
         let text: &str = &sentence.text;
@@ -930,7 +937,7 @@ impl RegexRule {
             );
             let starts_with_upper = m_start == 0 && chars.first().is_some_and(|c| c.is_uppercase());
             if mark_end > mark_start {
-                out.push(RuleMatch::new(
+                let m = RuleMatch::new(
                     rule_index,
                     text,
                     byte_at[mark_start],
@@ -942,7 +949,33 @@ impl RegexRule {
                     starts_with_upper,
                     false,
                     &out_msg,
-                ));
+                );
+                match &self.filter {
+                    Some(FilterRef::Native(f)) => {
+                        // `RegexRuleFilter.acceptRuleMatch`: the arguments
+                        // are plain `key:value` pairs, no `\N` references.
+                        let empty: Vec<&Readings> = Vec::new();
+                        let args = self.filter_args.as_deref().and_then(|fa| {
+                            let mut map = std::collections::HashMap::new();
+                            for arg in fa.split_whitespace() {
+                                let delim = arg.find(':')?;
+                                map.insert(arg[..delim].to_string(), arg[delim + 1..].to_string());
+                            }
+                            Some(map)
+                        });
+                        match args {
+                            Some(args) => {
+                                if let Some(m) =
+                                    f.accept(m, &args, 0, &empty, &[], sentence, ctx)
+                                {
+                                    out.push(m);
+                                }
+                            }
+                            None => out.push(m),
+                        }
+                    }
+                    _ => out.push(m),
+                }
             }
             start = if m_end > m_start { m_end } else { m_end + 1 };
         }

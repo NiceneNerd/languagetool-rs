@@ -33,6 +33,10 @@ mod postponed_adjective;
 mod suggestions;
 mod suppress;
 mod suppress_misspelled;
+mod adverb;
+mod ordinal_suffix;
+mod regex_anti_pattern;
+mod underline_spaces;
 mod synthesizer;
 
 use std::collections::HashMap;
@@ -451,6 +455,10 @@ impl EnglishFilters {
                 Arc::new(suppress::SuppressIfAnyRuleMatchesFilter::new(env()))
             }
             "EnglishNumberInWordFilter" => Arc::new(number_in_word::NumberInWordFilter),
+                        "UnderlineSpacesFilter" => Arc::new(underline_spaces::UnderlineSpacesFilter),
+                        "OrdinalSuffixFilter" => Arc::new(ordinal_suffix::OrdinalSuffixFilter),
+                        "RegexAntiPatternFilter" => Arc::new(regex_anti_pattern::RegexAntiPatternFilter),
+            "AdverbFilter" => Arc::new(adverb::AdverbFilter),
             "EnglishSuppressMisspelledSuggestionsFilter" => Arc::new(
                 suppress_misspelled::EnglishSuppressMisspelledSuggestionsFilter::new(env()),
             ),

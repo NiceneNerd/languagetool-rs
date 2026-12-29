@@ -75,7 +75,7 @@ impl CheckRule {
     ) -> Vec<RuleMatch> {
         match self {
             CheckRule::Pattern(r) => r.match_sentence(index, sentence, ctx),
-            CheckRule::Regex(r) => r.match_sentence(index, sentence),
+            CheckRule::Regex(r) => r.match_sentence(index, sentence, ctx),
             CheckRule::Native(r) => r.match_sentence(index, sentence, ctx),
         }
     }

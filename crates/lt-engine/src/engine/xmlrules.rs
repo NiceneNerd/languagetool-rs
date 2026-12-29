@@ -1350,6 +1350,7 @@ impl GrammarHandler {
                         suggestion_matches: self.c.suggestion_matches.clone(),
                         suggestion_matches_out_msg: self.c.suggestion_matches_out_msg.clone(),
                         filter,
+                        filter_args,
                     }));
                 }
             }
