@@ -268,6 +268,12 @@ impl English {
 
     /// `JLanguageTool.check` for one text.
     pub fn check(&self, text: &str) -> Vec<super::checker::Found> {
+        self.check_with_sentences(text).1
+    }
+
+    /// The sentences of the text with the found matches, what the
+    /// embedding API builds its [`Match`](crate::api::Match) from.
+    pub fn check_with_sentences(&self, text: &str) -> (Vec<Sentence>, Vec<super::checker::Found>) {
         let ctx = &self.checker.ctx;
         let sentences = self.analyzer.analyze_with(text, |mut raw| {
             if let Some(chunker) = &self.chunker {
@@ -278,7 +284,8 @@ impl English {
             self.disambiguator
                 .disambiguate(Sentence::new(text, tokens, pre), ctx)
         });
-        self.checker.check(&sentences)
+        let found = self.checker.check(&sentences);
+        (sentences, found)
     }
 }
 

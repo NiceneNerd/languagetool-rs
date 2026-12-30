@@ -52,10 +52,64 @@ pub struct Match {
     pub notion: String,
 }
 
-/// A loaded checker: dictionaries, disambiguation and rules.
+/// A loaded checker: dictionaries, disambiguation and rules, for one
+/// language.
 pub struct Engine {
-    french: French,
+    backend: Backend,
     notions: Notions,
+}
+
+enum Backend {
+    English(crate::engine::pipeline_en::English),
+    French(French),
+}
+
+impl Backend {
+    fn check_with_sentences(&self, text: &str) -> (Vec<Sentence>, Vec<crate::engine::checker::Found>) {
+        match self {
+            Backend::English(en) => en.check_with_sentences(text),
+            Backend::French(fr) => fr.check_with_sentences(text),
+        }
+    }
+
+    fn analyzer(&self) -> &std::sync::Arc<crate::engine::analysis::Analyzer> {
+        match self {
+            Backend::English(en) => &en.analyzer,
+            Backend::French(fr) => &fr.analyzer,
+        }
+    }
+
+    fn checker(&self) -> &crate::engine::checker::Checker {
+        match self {
+            Backend::English(en) => &en.checker,
+            Backend::French(fr) => &fr.checker,
+        }
+    }
+}
+
+/// The language an [`Engine`] was loaded for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Language {
+    English,
+    French,
+}
+
+impl Language {
+    /// The code the API reports (`en`, `fr`).
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::English => "en",
+            Language::French => "fr",
+        }
+    }
+
+    /// LanguageTool's display name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::English => "English",
+            Language::French => "French",
+        }
+    }
 }
 
 /// The directory of LanguageTool's French resources inside a data directory:
@@ -71,21 +125,47 @@ pub fn resource_dir(dir: &Path) -> PathBuf {
 }
 
 impl Engine {
-    /// Load the engine from a data directory: `lt/` holds LanguageTool's
-    /// French resources (`french.dict`, `grammar.xml`, `disambiguation.xml`,
-    /// ...) and `grammaria/` this project's own rule files.
+    /// Load the engine from a data directory, detecting the language: a
+    /// directory holding `english.dict` (LanguageTool's English resources,
+    /// `en-US/` variants included) loads English, otherwise `lt/` — or the
+    /// directory itself — holds LanguageTool's French resources
+    /// (`french.dict`, `grammar.xml`, `disambiguation.xml`, ...) and
+    /// `grammaria/` this project's own rule files.
     pub fn load(dir: &Path) -> std::io::Result<Engine> {
+        if resource_dir(dir).join("english.dict").exists() {
+            Engine::english(dir)
+        } else {
+            Engine::french(dir)
+        }
+    }
+
+    /// Load the English engine from LanguageTool's resource directory
+    /// (`english.dict`, `grammar.xml`, `en-US/grammar.xml`, ...).
+    pub fn english(dir: &Path) -> std::io::Result<Engine> {
         let lt = resource_dir(dir);
         let own = lt.parent().map(|p| p.join("grammaria"));
         Ok(Engine {
-            french: load_french(&lt)?,
+            backend: Backend::English(crate::engine::pipeline_en::load_english_lt(&lt)?),
             notions: own.map_or(Ok(Notions::default()), |d| Notions::load(&d))?,
         })
     }
 
-    /// The underlying pipeline (analysis, disambiguation, rules).
-    pub fn french(&self) -> &French {
-        &self.french
+    /// Load the French engine from its data directory.
+    pub fn french(dir: &Path) -> std::io::Result<Engine> {
+        let lt = resource_dir(dir);
+        let own = lt.parent().map(|p| p.join("grammaria"));
+        Ok(Engine {
+            backend: Backend::French(load_french(&lt)?),
+            notions: own.map_or(Ok(Notions::default()), |d| Notions::load(&d))?,
+        })
+    }
+
+    /// The language this engine checks.
+    pub fn language(&self) -> Language {
+        match self.backend {
+            Backend::English(_) => Language::English,
+            Backend::French(_) => Language::French,
+        }
     }
 
     /// The notions table (rule → pedagogical notion).
@@ -95,14 +175,22 @@ impl Engine {
 
     /// The sentences of a text, tokenized, tagged and disambiguated.
     pub fn analyze(&self, text: &str) -> Vec<Sentence> {
-        self.french.analyze(text)
+        match &self.backend {
+            Backend::English(en) => en.analyze(text),
+            Backend::French(fr) => fr.analyze(text),
+        }
+    }
+
+    /// Byte ranges of the sentences of `text`, before tokenization.
+    pub fn sentence_ranges(&self, text: &str) -> Vec<(usize, usize)> {
+        self.backend.analyzer().sentence_ranges(text)
     }
 
     /// Check a document. `style` keeps the matches of the style rule file
     /// (wordiness, repetitions, register); LanguageTool reports them by
     /// default.
     pub fn check(&self, text: &str, style: bool) -> Vec<Match> {
-        let (sentences, found) = self.french.check_with_sentences(text);
+        let (sentences, found) = self.backend.check_with_sentences(text);
         // Byte offset at which each sentence starts.
         let mut starts = Vec::with_capacity(sentences.len());
         let mut at = 0;
@@ -112,7 +200,7 @@ impl Engine {
         }
         let mut matches = Vec::with_capacity(found.len());
         for f in found {
-            let info = self.french.checker.info(f.rule);
+            let info = self.backend.checker().info(f.rule);
             if info.is_style_file && !style {
                 continue;
             }
@@ -366,6 +454,16 @@ pub fn read_all<R: Read>(mut input: R) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_engine_is_shareable_between_threads() {
+        // What the HTTP server and the Python module rely on: one engine
+        // behind an `Arc`, checked from several threads at once.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Engine>();
+        assert_send_sync::<Match>();
+        assert_send_sync::<Language>();
+    }
+
     #[test]
     fn plain_message_turns_suggestion_markup_into_quotes() {
         assert_eq!(

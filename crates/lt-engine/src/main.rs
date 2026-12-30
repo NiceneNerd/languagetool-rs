@@ -203,8 +203,6 @@ fn print_json(engine: &Engine, text: &str, matches: &[Match], file: &str) {
     out.push_str(&matches_json(text, matches, OffsetUnit::Bytes));
     // `sentenceRanges` lets clients map offsets back to sentences.
     let ranges: Vec<String> = engine
-        .french()
-        .analyzer
         .sentence_ranges(text)
         .iter()
         .map(|(a, b)| format!("[{a},{b}]"))
