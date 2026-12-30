@@ -637,6 +637,14 @@ pub fn load_grammar(
         url_for_rule_group: String::new(),
         in_example: false,
     };
+    let expanded;
+    let xml = match crate::xml::expand_doctype_entities(xml) {
+        Some(s) => {
+            expanded = s;
+            &expanded[..]
+        }
+        None => xml,
+    };
     let mut parser = Parser::new(xml);
     loop {
         match parser.next_event() {
@@ -1419,6 +1427,14 @@ pub fn load_disambiguation(
     let mut wd = String::new();
     let mut action = DisambigAction::Replace;
 
+    let expanded;
+    let xml = match crate::xml::expand_doctype_entities(xml) {
+        Some(s) => {
+            expanded = s;
+            &expanded[..]
+        }
+        None => xml,
+    };
     let mut parser = Parser::new(xml);
     loop {
         let ev = parser.next_event();

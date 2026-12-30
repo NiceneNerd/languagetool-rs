@@ -47,6 +47,14 @@ impl SrxDocument {
             language_rules: Vec::new(),
             language_maps: Vec::new(),
         };
+        let expanded;
+        let xml = match crate::xml::expand_doctype_entities(xml) {
+            Some(s) => {
+                expanded = s;
+                &expanded[..]
+            }
+            None => xml,
+        };
         let mut parser = Parser::new(xml);
         // The element whose text is being read ("beforebreak"/"afterbreak").
         let mut element: Option<String> = None;

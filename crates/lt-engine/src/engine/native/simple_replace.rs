@@ -565,7 +565,7 @@ mod tests {
                 9,
                 17,
                 vec!["malgré".to_string()],
-                "Vouliez-vous dire « malgré » ?".to_string()
+                "Vouliez-vous dire « <suggestion>malgré</suggestion> » ?".to_string()
             )]
         );
         // The later file wins; the suggestion takes the capital of the word.
@@ -576,7 +576,7 @@ mod tests {
                 0,
                 3,
                 vec!["J’ai".to_string()],
-                "Vouliez-vous dire « j’ai » ?".to_string()
+                "Vouliez-vous dire « <suggestion>J’ai</suggestion> » ?".to_string()
             )]
         );
         // In capitals: the replacements too, the word itself excepted.
@@ -587,7 +587,7 @@ mod tests {
                 0,
                 2,
                 vec!["ÇA".to_string()],
-                "Vouliez-vous dire « ÇA » ?".to_string()
+                "Vouliez-vous dire « <suggestion>ÇA</suggestion> » ?".to_string()
             )]
         );
         let found = check(&["dair", " ", "pur", "."]);

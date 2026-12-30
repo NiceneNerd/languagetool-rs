@@ -113,6 +113,8 @@ pub struct Checker {
     text_rules: Vec<TextRule>,
     sentence_rules: Vec<usize>,
     index: RuleIndex,
+    /// `English.filterRuleMatches` is applied after the rule-group filter.
+    english: bool,
 }
 
 /// Which sentence rules can match a sentence at all (`RuleSet`): a rule
@@ -214,6 +216,14 @@ impl Checker {
             .collect()
     }
 
+    /// The English checker: applies `English.filterRuleMatches` (the
+    /// whitespace fix for contraction spans).
+    pub fn new_english(rules: Vec<CheckRule>, ctx: RuleContext) -> Checker {
+        let mut checker = Checker::new(rules, ctx);
+        checker.english = true;
+        checker
+    }
+
     /// `rules` in LanguageTool's order: native rules, then the rule files.
     /// The rules LanguageTool runs at its default level are active.
     pub fn new(rules: Vec<CheckRule>, ctx: RuleContext) -> Checker {
@@ -234,6 +244,7 @@ impl Checker {
             text_rules: Vec::new(),
             sentence_rules: Vec::new(),
             index: RuleIndex::default(),
+            english: false,
         };
         checker.select(|_, by_default| by_default);
         checker
@@ -395,7 +406,41 @@ impl Checker {
         }
         all.retain(|m| self.active[m.rule]);
         let all = self.same_rule_group_filter(all);
-        self.clean_overlapping(all)
+        if self.english {
+            let all = self.fix_contraction_whitespace(all);
+            self.clean_overlapping(all)
+        } else {
+            self.clean_overlapping(all)
+        }
+    }
+
+    /// `English.filterRuleMatches`: a suggestion for a contraction span
+    /// that drops the apostrophe part gets the leading whitespace back.
+    fn fix_contraction_whitespace(&self, mut matches: Vec<Found>) -> Vec<Found> {
+        for m in &mut matches {
+            let error_str = m.original.clone();
+            if error_str.encode_utf16().count() <= 2 {
+                continue;
+            }
+            let mut replacement = std::mem::take(&mut m.suggestions);
+            for s in &mut replacement {
+                if error_str.starts_with('\'')
+                    && !s.starts_with('\'')
+                    && !s.starts_with('’')
+                    && !s.starts_with(' ')
+                {
+                    *s = format!(" {s}");
+                }
+                if error_str.starts_with("n't")
+                    && !s.starts_with("n't")
+                    && !s.starts_with("n’t")
+                {
+                    *s = format!(" {s}");
+                }
+            }
+            m.suggestions = replacement;
+        }
+        matches
     }
 
     /// `RepeatedPatternRule.match`.

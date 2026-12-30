@@ -63,6 +63,125 @@ fn is_name_char(c: u8) -> bool {
         && c != b'\''
 }
 
+pub fn expand_doctype_entities(src: &str) -> Option<String> {
+    let start = src.find("<!DOCTYPE")?;
+    let open_rel = src[start..].find('[')?;
+    let close_rel = src[start + open_rel..].find("]>")?;
+    let subset = &src[start + open_rel + 1..start + open_rel + close_rel];
+    // Collect the declarations; a value may reference an earlier entity.
+    let mut raw: Vec<(String, String)> = Vec::new();
+    let mut rest = subset;
+    while let Some(idx) = rest.find("<!ENTITY") {
+        let s = idx + "<!ENTITY".len();
+        let mut j = s;
+        let bytes = rest.as_bytes();
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        let nstart = j;
+        while j < bytes.len() && is_name_char(bytes[j]) {
+            j += 1;
+        }
+        let name = rest[nstart..j].to_string();
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j >= bytes.len() {
+            break;
+        }
+        let q = bytes[j];
+        if q == b'"' || q == b'\'' {
+            let vstart = j + 1;
+            let mut k = vstart;
+            while k < bytes.len() && bytes[k] != q {
+                k += 1;
+            }
+            raw.push((name, rest[vstart..k].to_string()));
+            let close = rest[k..].find('>').map(|x| k + x).unwrap_or(bytes.len());
+            rest = &rest[close + 1..];
+        } else {
+            let close = rest[j..].find('>').map(|x| j + x).unwrap_or(bytes.len());
+            rest = &rest[close + 1..];
+        }
+    }
+    if raw.is_empty() {
+        return None;
+    }
+    // Expand the values in declaration order, then again until stable (an
+    // entity may reference one declared later).
+    let mut entities: HashMap<String, String> = HashMap::new();
+    for (name, value) in &raw {
+        entities.insert(name.clone(), value.clone());
+    }
+    for _ in 0..10 {
+        let mut changed = false;
+        for (name, value) in &raw {
+            let expanded = decode_entities_str(value, &entities);
+            if entities.get(name) != Some(&expanded) {
+                entities.insert(name.clone(), expanded);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let tail_start = start + open_rel + close_rel + 2;
+    let mut doc = String::with_capacity(src.len());
+    doc.push_str(&src[..start]);
+    doc.push_str(&src[tail_start..]);
+    // Replace the references; custom entities only.
+    for _ in 0..10 {
+        let b = doc.as_bytes();
+        let mut out = String::with_capacity(doc.len());
+        let mut i = 0;
+        let mut changed = false;
+        while i < b.len() {
+            if b[i] == b'&' {
+                if let Some(semi) = doc[i..].find(';') {
+                    let name = &doc[i + 1..i + semi];
+                    if let Some(value) = entities.get(name) {
+                        out.push_str(value);
+                        i += semi + 1;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            let ch_len = utf8_len(b[i]);
+            out.push_str(&doc[i..(i + ch_len).min(doc.len())]);
+            i += ch_len;
+        }
+        doc = out;
+        if !changed {
+            break;
+        }
+    }
+    Some(doc)
+}
+
+/// `decode_entities` on owned strings with an explicit entity table.
+fn decode_entities_str(s: &str, entities: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'&' {
+            if let Some(semi) = s[i..].find(';') {
+                let ent = &s[i + 1..i + semi];
+                if let Some(dec) = decode_one(ent, entities) {
+                    out.push_str(&dec);
+                    i += semi + 1;
+                    continue;
+                }
+            }
+        }
+        let ch_len = utf8_len(b[i]);
+        out.push_str(&s[i..(i + ch_len).min(s.len())]);
+        i += ch_len;
+    }
+    out
+}
 impl<'a> Parser<'a> {
     pub fn new(src: &'a str) -> Parser<'a> {
         let src = src.strip_prefix('\u{feff}').unwrap_or(src);
@@ -224,6 +343,12 @@ impl<'a> Parser<'a> {
         }
         out
     }
+
+/// The document with the internal-subset entity references expanded
+/// textually, or `None` when there is no DOCTYPE with entities. Java's XML
+/// parser expands general-entity references while reading the document, so
+/// their replacement text can hold markup (`&date_dmy;` expanding to
+/// `<token/>` elements).
 
     fn starts_with(&self, s: &str) -> bool {
         self.bytes[self.pos..].starts_with(s.as_bytes())

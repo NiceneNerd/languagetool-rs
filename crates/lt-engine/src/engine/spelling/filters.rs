@@ -246,8 +246,9 @@ impl RuleFilter for FindSuggestionsFilter {
         ctx: &RuleContext,
     ) -> Option<RuleMatch> {
         let provider = |word: &str, is_tagged: bool| self.spelling_suggestions(word, is_tagged);
+        let synth = ctx.lang.synthesizer.as_deref();
         find_suggestions_accept(
-            "fr", &provider, &self.tagger, m, args, pattern_tokens, sentence, ctx,
+            "fr", &provider, &self.tagger, synth, m, args, pattern_tokens, sentence, ctx,
         )
     }
 }
@@ -285,7 +286,7 @@ impl RuleFilter for EnglishFindSuggestionsFilter {
             speller.find_similar_words(word)
         };
         find_suggestions_accept(
-            "en", &provider, &tagger, m, args, pattern_tokens, sentence, ctx,
+            "en", &provider, &tagger, None, m, args, pattern_tokens, sentence, ctx,
         )
     }
 }
@@ -354,6 +355,7 @@ pub(crate) fn find_suggestions_accept(
     namespace: &str,
     provider: &dyn Fn(&str, bool) -> Vec<String>,
     tagger: &Arc<dyn WordTagger>,
+    synth: Option<&dyn super::super::pattern::Synthesizer>,
     m: RuleMatch,
     args: &HashMap<String, String>,
     pattern_tokens: &[&Readings],
@@ -370,7 +372,7 @@ pub(crate) fn find_suggestions_accept(
             .get("suppressMatch")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         let diacritics_mode = args.get("Mode").is_some_and(|mode| mode == "diacritics");
-        let synth = ctx.lang.synthesizer.as_deref();
+        let _ = ctx;
         let mut used_lemmas: Vec<Option<Arc<str>>> = Vec::new();
 
         let desired = re::compile(desired_postag, Flags::default()).ok()?;

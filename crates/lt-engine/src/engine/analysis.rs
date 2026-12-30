@@ -171,11 +171,6 @@ impl Analyzer {
         let mut soft = soft_hyphen_tokens.into_iter().peekable();
         for (i, token) in tokens.iter().enumerate() {
             let mut readings = self.tagger.tag_token(token);
-            readings.start_pos = starts[i];
-            let text_len = starts.get(i + 1).copied().unwrap_or(byte) - starts[i];
-            if text_len != readings.token.len() {
-                readings.text_len = Some(text_len as u32);
-            }
             if i > 0 {
                 let previous = token_array[i].token.clone();
                 readings.set_whitespace_before(&previous);
@@ -183,8 +178,10 @@ impl Analyzer {
             if soft.peek().is_some_and(|(index, _)| *index == i) {
                 if let Some((_, original)) = soft.next() {
                     // The token as written is kept as an untagged reading (and
-                    // becomes the token text, being the longer one).
+                    // becomes the token text, being the longer one). Its span
+                    // keeps the original length, soft hyphen included.
                     readings.add_reading(Reading::from_strs(&original, None, None));
+                    readings.text_len = Some(original.len() as u32);
                 }
             }
             token_array.push(readings);
@@ -208,8 +205,24 @@ impl Analyzer {
 
     /// `JLanguageTool.getRawAnalyzedSentence`: one sentence, tagged but not
     /// disambiguated. This is what a disambiguator takes.
+    ///
+    /// As in LanguageTool, the sentence text is the join of the token
+    /// strings (`AnalyzedSentence.calcText`), not the raw input — the
+    /// tokenizer's normalization ('’' → "'") shows in it.
     pub fn raw_sentence(&self, sentence: &str) -> Sentence {
-        Sentence::new(Arc::from(sentence), self.raw_tokens(sentence), Vec::new())
+        let mut tokens = self.raw_tokens(sentence);
+        // `AnalyzedSentence.calcText` + the tokenizer's start positions: the
+        // sentence text is the join of the token strings, and the positions
+        // are cumulative token lengths (`startPos += token.length()`), so a
+        // normalization ('’' read as "'") shows in both.
+        let mut text = String::with_capacity(sentence.len());
+        let mut start = 0usize;
+        for token in &mut tokens {
+            token.start_pos = start;
+            start += token.token.len();
+            text.push_str(&token.token);
+        }
+        Sentence::new(Arc::from(text), tokens, Vec::new())
     }
 
     /// `JLanguageTool.analyzeText`, with `disambiguate` in the place of the
@@ -315,15 +328,17 @@ peut-être\tpeut-être\tA
     }
 
     #[test]
-    fn positions_are_bytes_of_the_sentence_text() {
+    fn positions_are_cumulative_token_lengths() {
         let a = analyzer();
         // "’" is three bytes but the token reads "l'"; U+2010 is read as "-".
         let s = a.raw_sentence("l’été peut\u{2010}être");
         let texts: Vec<&str> = s.tokens.iter().map(|t| &*t.token).collect();
         assert_eq!(texts, ["", "l'", "été", " ", "peut-être"]);
+        // The positions are cumulative token lengths in the sentence text
+        // (the join of the token strings), as in LanguageTool.
         assert_eq!(
             s.tokens.iter().map(|t| t.start_pos).collect::<Vec<_>>(),
-            [0, 0, 4, 9, 10]
+            [0, 0, 2, 7, 8]
         );
         assert_eq!(tags(&s.tokens[4]), ["A", SENTENCE_END]);
         assert_eq!(

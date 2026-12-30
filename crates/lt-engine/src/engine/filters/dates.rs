@@ -21,6 +21,9 @@ use crate::engine::token::{Readings, Sentence};
 const DAY_NAMES: [&str; 7] = [
     "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi",
 ];
+const DAY_NAMES_EN: [&str; 7] = [
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+];
 
 /// Julian day number of a Gregorian (or, before the 1582 reform, Julian)
 /// calendar date. `month` is 1 to 12.
@@ -65,6 +68,17 @@ struct Date {
 }
 
 impl Date {
+    /// Test hook: the day of week (1..=7).
+    #[doc(hidden)]
+    pub fn __test_day_of_week(year: i64, month: i64, day: i64) -> Option<i64> {
+        Date {
+            year,
+            month0: month - 1,
+            day,
+        }
+        .day_of_week()
+    }
+
     /// Does the date exist? (`Calendar.get` throws otherwise.)
     fn is_valid(self) -> bool {
         let month = self.month0 + 1;
@@ -108,6 +122,47 @@ pub(crate) fn civil_from_days(days: i64) -> Today {
 }
 
 /// `DateFilterHelper.getDayOfWeek(String)`: `Calendar.SUNDAY`...
+/// `DateFilterHelper.getDayOfWeek` (English): su/mo/tu/we/th/fr/sa.
+fn day_of_week_from_name_en(day: &str) -> Option<i64> {
+    let day = day.to_lowercase();
+    const PREFIXES: [&str; 7] = ["su", "mo", "tu", "we", "th", "fr", "sa"];
+    PREFIXES
+        .iter()
+        .position(|p| day.starts_with(p))
+        .map(|i| i as i64 + 1)
+}
+
+/// `DateFilterHelper.getMonth` (English): jan..dec.
+fn month_from_name_en(month: &str) -> Option<i64> {
+    let mon = month.to_lowercase();
+    const PREFIXES: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    PREFIXES
+        .iter()
+        .position(|p| mon.starts_with(p))
+        .map(|i| i as i64 + 1)
+}
+
+/// `DateCheckFilter.getDayStrLikeOriginal`: the plain number when the
+/// original day had none of the ordinal suffixes, else the ordinal.
+fn day_str_like_original(day: i64, original: &str) -> String {
+    if original.chars().all(|c| c.is_ascii_digit()) {
+        return day.to_string();
+    }
+    let suffix = if (11..=13).contains(&day) {
+        "th"
+    } else {
+        match day % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        }
+    };
+    format!("{day}{suffix}")
+}
+
 fn day_of_week_from_name(day: &str) -> Option<i64> {
     let day = day.to_lowercase();
     ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"]
@@ -181,11 +236,19 @@ fn month0(s: &str, trim: bool) -> Option<i64> {
 
 pub(crate) struct DateCheckFilter {
     env: Arc<FilterEnv>,
+    /// The English variant (`org.languagetool.rules.en.DateCheckFilter`):
+    /// English day and month names, English wrong-year message and the
+    /// ordinal day suggestion.
+    en: bool,
 }
 
 impl DateCheckFilter {
     pub(crate) fn new(env: Arc<FilterEnv>) -> DateCheckFilter {
-        DateCheckFilter { env }
+        DateCheckFilter { env, en: false }
+    }
+
+    pub(crate) fn new_en(env: Arc<FilterEnv>) -> DateCheckFilter {
+        DateCheckFilter { env, en: true }
     }
 }
 
@@ -277,9 +340,21 @@ impl RuleFilter for DateCheckFilter {
             )
         };
 
-        let day_of_week_from_string = day_of_week_from_name(&day_of_week_str)?;
+        let day_of_week_from_string = if self.en {
+            day_of_week_from_name_en(&day_of_week_str)?
+        } else {
+            day_of_week_from_name(&day_of_week_str)?
+        };
         let day = day_of_month(&day_str)?;
-        let month0 = month0(&month_str, true)?;
+        let month0 = if self.en {
+            if month_str.chars().all(|c| c.is_ascii_digit()) {
+                month0(&month_str, false)?
+            } else {
+                month_from_name_en(&month_str)? - 1
+            }
+        } else {
+            month0(&month_str, true)?
+        };
         let current_year = self.env.today().year;
         let year = match &year_str {
             Some(y) => parse_int(y)?,
@@ -300,9 +375,13 @@ impl RuleFilter for DateCheckFilter {
             == Some(day_of_week_from_string)
         {
             let year_token = token_at(year_pos)?;
-            let message = format!(
-                "Cette date est incorrecte. Faites-vous référence à l'année \"{current_year}\" ?"
-            );
+            let message = if self.en {
+                format!("This date is wrong. Did you mean \"{current_year}\"?")
+            } else {
+                format!(
+                    "Cette date est incorrecte. Faites-vous référence à l'année \"{current_year}\" ?"
+                )
+            };
             let mut rule_match = rebuilt_match(
                 &m,
                 sentence,
@@ -317,11 +396,12 @@ impl RuleFilter for DateCheckFilter {
             }];
             return Some(rule_match);
         }
-        let real_day = DAY_NAMES[day_of_week_from_date as usize - 1];
+        let day_names = if self.en { DAY_NAMES_EN } else { DAY_NAMES };
+        let real_day = day_names[day_of_week_from_date as usize - 1];
         let message = m
             .message
             .replace("{realDay}", real_day)
-            .replace("{day}", DAY_NAMES[day_of_week_from_string as usize - 1])
+            .replace("{day}", day_names[day_of_week_from_string as usize - 1])
             .replace("{currentYear}", &current_year.to_string());
         let (start_index, end_index) = if day_of_week_pos < day_pos {
             (day_of_week_pos, day_pos)
@@ -366,6 +446,7 @@ impl RuleFilter for DateCheckFilter {
         if let Some(corrected) = find_new_day_of_month(day, month0, year, day_of_week_from_string) {
             let new_day = match (&year_str, is_full_date_token) {
                 (Some(y), true) => format!("{y}-{month_str}-{corrected}"),
+                _ if self.en => day_str_like_original(corrected, &day_str),
                 _ => corrected.to_string(),
             };
             let suggestion = rewrite(day_pos, &new_day);
@@ -669,5 +750,34 @@ mod tests {
             day: 10,
         }));
         assert!(accept(&january).is_none(), "only for last year");
+    }
+}
+
+#[cfg(test)]
+mod day_tests {
+    use super::*;
+
+    #[test]
+    fn day_of_week_matches_calendar() {
+        // 2026-11-14 is a Saturday (Java Calendar: SATURDAY = 7).
+        assert_eq!(
+            Date {
+                year: 2026,
+                month0: 10,
+                day: 14
+            }
+            .day_of_week(),
+            Some(7)
+        );
+        // 2014-10-07 is a Tuesday (Calendar.TUESDAY = 3).
+        assert_eq!(
+            Date {
+                year: 2014,
+                month0: 9,
+                day: 7
+            }
+            .day_of_week(),
+            Some(3)
+        );
     }
 }

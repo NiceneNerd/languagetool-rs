@@ -243,7 +243,7 @@ impl English {
             GrammarRule::Pattern(p) => CheckRule::Pattern(p),
             GrammarRule::Regex(r) => CheckRule::Regex(r),
         }));
-        let checker = Checker::new(rules, ctx);
+        let checker = Checker::new_english(rules, ctx);
         Ok(English {
             analyzer,
             disambiguator,

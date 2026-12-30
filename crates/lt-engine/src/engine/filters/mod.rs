@@ -23,7 +23,7 @@
 
 pub mod analysis;
 mod contractions;
-mod dates;
+pub(crate) mod dates;
 mod determiner;
 mod english;
 mod interrogative;
@@ -34,6 +34,7 @@ mod suggestions;
 mod suppress;
 mod suppress_misspelled;
 mod adverb;
+mod date_range;
 mod ordinal_suffix;
 mod regex_anti_pattern;
 mod underline_spaces;
@@ -349,7 +350,7 @@ impl FrenchFilters {
             "SuggestionsFilter" => Arc::new(suggestions::SuggestionsFilter),
             "AdvancedSynthesizerFilter" => Arc::new(synthesizer::AdvancedSynthesizerFilter),
             "InterrogativeVerbFilter" => Arc::new(interrogative::InterrogativeVerbFilter),
-            "DateCheckFilter" => Arc::new(dates::DateCheckFilter::new(env())),
+            "DateCheckFilter" => Arc::new(dates::DateCheckFilter::new_en(env())),
             "NewYearDateFilter" => Arc::new(dates::NewYearDateFilter::new(env())),
             "FrenchNumberInWordFilter" => Arc::new(number_in_word::NumberInWordFilter),
             "MakeContractionsFilter" => Arc::new(contractions::MakeContractionsFilter),
@@ -464,9 +465,12 @@ impl EnglishFilters {
             "FindSuggestionsFilter" => Arc::new(
                 super::spelling::filters::EnglishFindSuggestionsFilter::new(env()),
             ),
+            "DateCheckFilter" => Arc::new(dates::DateCheckFilter::new_en(env())),
+            "NewYearDateFilter" => Arc::new(dates::NewYearDateFilter::new(env())),
                         "UnderlineSpacesFilter" => Arc::new(underline_spaces::UnderlineSpacesFilter),
                         "OrdinalSuffixFilter" => Arc::new(ordinal_suffix::OrdinalSuffixFilter),
-                        "RegexAntiPatternFilter" => Arc::new(regex_anti_pattern::RegexAntiPatternFilter),
+                                    "RegexAntiPatternFilter" => Arc::new(regex_anti_pattern::RegexAntiPatternFilter),
+            "DateRangeChecker" => Arc::new(date_range::DateRangeChecker),
             "AdverbFilter" => Arc::new(adverb::AdverbFilter),
             "EnglishSuppressMisspelledSuggestionsFilter" => Arc::new(
                 suppress_misspelled::EnglishSuppressMisspelledSuggestionsFilter::new(env()),
