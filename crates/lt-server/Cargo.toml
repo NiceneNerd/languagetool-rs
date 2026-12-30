@@ -1,0 +1,15 @@
+[package]
+name = "lt-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "HTTP server exposing lt-engine as LanguageTool's /v2 API"
+license = "LGPL-2.1-or-later"
+
+[dependencies]
+lt-engine = { path = "../lt-engine" }
+tiny_http = "0.12"
+
+[[bin]]
+name = "lt-server"
+path = "src/main.rs"

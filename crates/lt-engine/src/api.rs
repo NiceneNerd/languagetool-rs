@@ -50,6 +50,11 @@ pub struct Match {
     pub sentence: String,
     /// Pedagogical notion of the rule (`notions.tsv`); empty without a table.
     pub notion: String,
+    /// `Rule.estimateContextForSureMatch`: how many tokens after the match
+    /// are needed to be sure (`-1`: only a sentence end will do).
+    pub context_for_sure_match: i32,
+    /// The rule is off until the user enables it (`default="temp_off"`).
+    pub temp_off: bool,
 }
 
 /// A loaded checker: dictionaries, disambiguation and rules, for one
@@ -186,6 +191,15 @@ impl Engine {
         self.backend.analyzer().sentence_ranges(text)
     }
 
+    /// Does the rule carry the `picky` tag (only active at the picky
+    /// level)? `full_rule_id` as it appears on a [`Match`].
+    pub fn is_picky(&self, full_rule_id: &str) -> bool {
+        let checker = self.backend.checker();
+        checker.rules.iter().enumerate().any(|(i, rule)| {
+            rule.info().full_id() == full_rule_id && checker.is_picky(i)
+        })
+    }
+
     /// Check a document. `style` keeps the matches of the style rule file
     /// (wordiness, repetitions, register); LanguageTool reports them by
     /// default.
@@ -229,6 +243,11 @@ impl Engine {
                     .map(|s| s.text.trim().to_string())
                     .unwrap_or_default(),
                 notion: self.notions.of(&info.id, &info.category_id).to_string(),
+                context_for_sure_match: self
+                    .backend
+                    .checker()
+                    .estimate_context_for_sure_match(f.rule),
+                temp_off: info.default_temp_off,
             });
         }
         matches
@@ -494,6 +513,8 @@ mod tests {
             url: None,
             sentence: String::new(),
             notion: "NOTION".into(),
+            context_for_sure_match: 0,
+            temp_off: false,
         }
     }
 

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use super::french;
 use super::fx::FxMap;
 use super::rule::{PatternRule, RegexRule, RuleContext, RuleInfo, RuleMatch};
-use super::token::Sentence;
+use super::token::{Sentence, SENTENCE_END};
 
 /// A rule written in code rather than in the XML rule files.
 pub trait NativeRule: Send + Sync {
@@ -64,6 +64,58 @@ impl CheckRule {
             CheckRule::Pattern(r) => &r.info,
             CheckRule::Regex(r) => &r.info,
             CheckRule::Native(r) => r.info(),
+        }
+    }
+
+    /// `Rule.estimateContextForSureMatch`: how many tokens after the match
+    /// are needed to be sure (`-1`: only a sentence end will do). What the
+    /// server reports as `contextForSureMatch`, and what makes a match
+    /// ignorable in an incomplete sentence.
+    pub fn estimate_context_for_sure_match(&self) -> i32 {
+        match self {
+            CheckRule::Pattern(r) => {
+                let mut extend_after_marker = 0i32;
+                let mut marker_seen = false;
+                for token in &r.rule.pattern.tokens {
+                    if marker_seen && !token.inside_marker {
+                        extend_after_marker += 1;
+                    }
+                    if token
+                        .pos
+                        .as_ref()
+                        .and_then(|p| p.pos_tag.as_deref())
+                        .is_some_and(|tag| tag == SENTENCE_END)
+                    {
+                        // e.g. for DT_JJ_NO_NOUN and all rules that match the
+                        // sentence end
+                        extend_after_marker += 1;
+                    }
+                    if token.inside_marker {
+                        marker_seen = true;
+                    }
+                    if token.skip == -1 {
+                        return -1;
+                    }
+                    extend_after_marker += token.skip;
+                }
+                let mut longest_anti_pattern = 0i32;
+                let mut longest_skip = 0i32;
+                for anti in &r.anti_patterns {
+                    longest_anti_pattern =
+                        longest_anti_pattern.max(anti.rule.pattern.tokens.len() as i32);
+                    for token in &anti.rule.pattern.tokens {
+                        if token.skip == -1 {
+                            return -1;
+                        }
+                        longest_skip = longest_skip.max(token.skip);
+                    }
+                }
+                extend_after_marker + longest_anti_pattern.max(longest_anti_pattern + longest_skip)
+            }
+            // AvsAnRule overrides the base to 1; the other native rules and
+            // the regex rules keep the base of 0.
+            CheckRule::Native(r) if r.info().id == "EN_A_VS_AN" => 1,
+            CheckRule::Native(_) | CheckRule::Regex(_) => 0,
         }
     }
 
@@ -205,6 +257,19 @@ impl Checker {
     /// Diagnostics: is the rule at this index active?
     pub fn is_active_pub(&self, index: usize) -> bool {
         self.active.get(index).copied().unwrap_or(false)
+    }
+
+    /// Does the rule carry the `picky` tag (active only at the picky level)?
+    pub fn is_picky(&self, index: usize) -> bool {
+        self.picky.get(index).copied().unwrap_or(false)
+    }
+
+    /// `Rule.estimateContextForSureMatch` of the rule at this index.
+    pub fn estimate_context_for_sure_match(&self, index: usize) -> i32 {
+        self.rules
+            .get(index)
+            .map(|r| r.estimate_context_for_sure_match())
+            .unwrap_or(0)
     }
 
     /// Diagnostics: the candidate sentence rules of one sentence.

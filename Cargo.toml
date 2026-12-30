@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lt-engine"]
+members = ["crates/lt-engine", "crates/lt-server"]
 
 [profile.release]
 opt-level = 3
