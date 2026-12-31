@@ -1,0 +1,15 @@
+[package]
+name = "lt-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Python bindings for lt-engine (LanguageTool's checker ported to Rust)"
+license = "LGPL-2.1-or-later"
+
+[lib]
+name = "languagetool_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+lt-engine = { path = "../lt-engine" }
+pyo3 = { version = "0.30", features = ["abi3"] }

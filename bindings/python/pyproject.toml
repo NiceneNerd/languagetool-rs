@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "languagetool-rs"
+version = "0.1.0"
+description = "LanguageTool's grammar and spelling checker, ported to Rust"
+requires-python = ">=3.9"
+license = { text = "LGPL-2.1-or-later" }
+
+[tool.maturin]
+manifest-path = "../../crates/lt-python/Cargo.toml"
+module-name = "languagetool_rs"

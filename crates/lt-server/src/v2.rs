@@ -89,13 +89,13 @@ fn match_json(text: &str, m: &Match, language: Language) -> String {
 
     let mut out = format!(
         "{{\"message\":\"{}\"",
-        json_escape(&super::typography::clean_suggestion(&m.message, language))
+        json_escape(&lt_engine::typography::clean_suggestion(&m.message, language))
     );
     // Java writes the short message whenever it is set, and the rules set
     // it to "" by default: the field is always there.
     out.push_str(&format!(
         ",\"shortMessage\":\"{}\"",
-        json_escape(&super::typography::clean_suggestion(&m.short_message, language))
+        json_escape(&lt_engine::typography::clean_suggestion(&m.short_message, language))
     ));
     out.push_str(",\"replacements\":[");
     out.push_str(

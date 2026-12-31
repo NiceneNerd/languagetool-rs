@@ -4,7 +4,6 @@
 //! shared.
 
 mod params;
-mod typography;
 mod v2;
 
 use std::collections::BTreeMap;

@@ -6,7 +6,7 @@
 
 use std::sync::OnceLock;
 
-use lt_engine::re::{Flags, Regex};
+use crate::re::{Flags, Regex};
 
 /// Case-sensitive, as Java's `Pattern.compile`.
 fn plain(src: &str) -> Regex {
@@ -183,10 +183,10 @@ pub fn to_advanced_typography_french(input: &str) -> String {
 }
 
 /// `cleanSuggestion` for a language: the API's message text.
-pub fn clean_suggestion(message: &str, language: lt_engine::api::Language) -> String {
+pub fn clean_suggestion(message: &str, language: crate::api::Language) -> String {
     match language {
-        lt_engine::api::Language::English => to_advanced_typography(message, &ENGLISH),
-        lt_engine::api::Language::French => to_advanced_typography_french(message),
+        crate::api::Language::English => to_advanced_typography(message, &ENGLISH),
+        crate::api::Language::French => to_advanced_typography_french(message),
     }
 }
 
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn suggestions_become_english_double_quotes() {
         assert_eq!(
-            clean_suggestion("Did you mean <suggestion>hear</suggestion>?", lt_engine::api::Language::English),
+            clean_suggestion("Did you mean <suggestion>hear</suggestion>?", crate::api::Language::English),
             "Did you mean “hear”?"
         );
     }
@@ -225,7 +225,7 @@ mod tests {
         // The restored suggestion gets the same French spacing as the rest
         // (the rewrites run after the restore), and `?` takes a thin space.
         assert_eq!(
-            clean_suggestion("Vouliez-vous dire « <suggestion>malgré</suggestion> » ?", lt_engine::api::Language::French),
+            clean_suggestion("Vouliez-vous dire « <suggestion>malgré</suggestion> » ?", crate::api::Language::French),
             "Vouliez-vous dire «\u{a0}«\u{a0}malgré\u{a0}»\u{a0}»\u{202f}?"
         );
     }
