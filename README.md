@@ -30,7 +30,7 @@ use.
 LanguageTool is a big Java checker, and its rules, dictionaries, tokenizer,
 and disambiguation live in Java classes and XML files. To use it from an
 editor or a script you have to start a JVM and keep a Java build around. We
-read LanguageTool's own resource files in Rust, so the checker comes as a
+read LanguageTool's resource files in Rust, so the checker comes as a
 library, a small command line tool, an HTTP server, and a Python module that
 loads once and runs without Java.
 
@@ -54,7 +54,7 @@ There is one `Engine` type for English and French, and the data directory
 decides which pipeline runs. It handles the grammar and style rules, the
 Java rules and filters we ported, and LanguageTool's speller with its
 suggestion order and metadata. French runs LanguageTool's French rules and
-dictionaries plus the Grammaria fork's own rules and profile in
+dictionaries plus the extra rules and profile from the Grammaria fork in
 `crates/lt-engine/assets/fr`. Both levels work, so you can ask for the
 default level or for the rules tagged "picky" through `level=picky` or
 `check_with_level`. This engine is `Send + Sync`, so one loaded copy can
@@ -62,20 +62,20 @@ serve every thread. The same code sits behind the Rust API in
 `lt_engine::api`, the `lt-engine` command line tool with its `serve` mode,
 the `lt-server` HTTP server, and the `languagetool_rs` Python module.
 
-**Prerequisites.** Building the Rust crates needs Rust 1.85 or later with
-edition 2024. The Python module also needs Python 3.9 or later plus
-`maturin` 1.5 or later. French data is already in the repository at
-`crates/lt-engine/assets/fr`. For English, copy LanguageTool
-6.9-SNAPSHOT's English resources into `data/en`, with its OpenNLP models in
-the sibling `data/models` directory. Our engine reads those files in place, and git
-ignores `data/`, so they don't come with the repository.
+## Setup and Use
 
-## Usage
+Building the Rust crates needs Rust 1.85 or later with edition 2024. The
+Python module also needs Python 3.9 or later plus `maturin` 1.5 or later.
+French data is already in the repository at `crates/lt-engine/assets/fr`.
+For English, copy LanguageTool 6.9-SNAPSHOT's English resources into
+`data/en`, with its OpenNLP models in the sibling `data/models` directory.
+Our engine reads those files in place, and git ignores `data/`, so they
+don't come with the repository.
 
-**Command line.** Build the workspace, and then point `lt-engine` at a file
-or at standard input. It exits with status 1 when it finds problems, which
-is handy in a hook, and you can ask for LanguageTool's JSON array when you
-want to process the matches yourself.
+Build the workspace, and then point `lt-engine` at a file or at standard
+input. It exits with status 1 when it finds problems, which is handy in a
+hook, and you can ask for LanguageTool's JSON array when you want to process
+the matches yourself.
 
 ```sh
 cargo build --release
@@ -103,11 +103,11 @@ on standard input. Each request is `<id> <byte length>` followed by that many
 bytes of UTF-8 text; the tool writes `{"ready":true}` first and then one
 JSON line per request with offsets in UTF-16 code units.
 
-**HTTP server.** `lt-server` serves LanguageTool's `/v2` HTTP API from the
-same engine, loading every language directory under `--data` into a worker
-pool. By default the host is `127.0.0.1` and the port is `8081`; `--public`
-binds all interfaces, and `--picky` makes the picky level the default. A
-request can still override that with `level=default` or `level=picky`.
+`lt-server` serves LanguageTool's `/v2` HTTP API from the same engine,
+loading every language directory under `--data` into a worker pool. By
+default the host is `127.0.0.1` and the port is `8081`; `--public` binds all
+interfaces, and `--picky` makes the picky level the default. A request can
+still override that with `level=default` or `level=picky`.
 
 ```sh
 # Serve English on the loopback interface (the default host is 127.0.0.1).
@@ -129,10 +129,10 @@ starts with `Error: ` plus an HTTP status. The JSON follows LanguageTool's
 `/v2/check` response shape, including rule metadata, suggestions, context,
 and UTF-16 offsets.
 
-**Python.** Our extension module lives in `crates/lt-python`, and the
-maturin project lives in `bindings/python`. Run `maturin develop --release`
-from `bindings/python` to install it. The constructor takes a language code
-(`en`, `en-US`, or `fr`) and a data directory; without one it reads
+Our Python extension module lives in `crates/lt-python`, and the maturin
+project lives in `bindings/python`. Run `maturin develop --release` from
+`bindings/python` to install it. The constructor takes a language code (`en`,
+`en-US`, or `fr`) and a data directory; without one it reads
 `LANGUAGETOOL_RS_DATA`.
 
 ```sh
@@ -164,12 +164,12 @@ the GIL while it runs. `engine.sentences(text)` gives sentence spans. The
 wheel leaves the engine data separate, and the
 [Python bindings notes](bindings/python/README.md) cover the details.
 
-**Rust library.** Calling the engine from Rust starts by loading it once,
-and then you can check text from any thread. The data directory decides the
-language, because an `english.dict` file makes it load English.
-`Engine::load` returns an engine you can share, `check(text, style)` returns
-matches with byte offsets into the text, `check_with_level` adds the picky
-level, and `check_json` returns the `matches` JSON array.
+Calling the engine from Rust starts by loading it once, and then you can
+check text from any thread. The data directory decides the language, because
+an `english.dict` file makes it load English. `Engine::load` returns an
+engine you can share, `check(text, style)` returns matches with byte offsets
+into the text, `check_with_level` adds the picky level, and `check_json`
+returns the `matches` JSON array.
 
 ```rust
 use lt_engine::api::{Engine, OffsetUnit};
@@ -192,25 +192,11 @@ Each `Match` holds the rule id, span, message, suggestions, and rule
 metadata. Since `Engine` is safe to share behind an `Arc`, one load of the
 data serves a whole server or a batch of files.
 
-**Parity.** We compare the English pipeline with Java LanguageTool
-6.9-SNAPSHOT built from its own source, on 23,570 sentences drawn from
-LanguageTool's rule examples. On all of those texts our raw tokens and tags
-match, our disambiguated tokens and chunks match, and our matches agree in
-rule, span, message, and suggestions. Our `/v2/check` responses match on all
-23,570 texts at the default level, and on the first 2,000 texts at the picky
-level.
+## Building from Source
 
-Our comparison tools live in `lt-golden/`: `diff_matches.py`,
-`diff_tokens.py`, and `v2_diff.py` compare our dumps and `/v2/check`
-responses with Java, using `lt-golden/java/LtV2Probe.java` for the
-responses. Corpus and generated dumps live in `data/golden/`, which git
-ignores. Unit tests in Rust cover the engine and its filters, and the server
-has its own tests.
-
-**Building from source.** Our workspace contains `lt-engine`, `lt-server`,
-and `lt-python`. A release build can take a while the first time; later
-builds reuse the artifacts, and you can run the engine and server tests
-without building the Python module.
+Our workspace contains `lt-engine`, `lt-server`, and `lt-python`. A release
+build can take a while the first time; later builds reuse the artifacts, and
+you can run the engine and server tests without building the Python module.
 
 ```sh
 # Rust workspace: lt-engine, lt-server, lt-python
@@ -222,39 +208,60 @@ cargo test --release -p lt-server
 ```
 
 Building requires Rust 1.85 or later. Our Python module needs `maturin
-develop --release` from `bindings/python` and the data path from
-Prerequisites. Java comparison probes in `lt-golden/java` need a Java 17
-JDK and a built LanguageTool checkout; they only check parity.
+develop --release` from `bindings/python` and the data path from Setup and Use. Java
+comparison probes in `lt-golden/java` need a Java 17 JDK and a built
+LanguageTool checkout; they only check parity.
 
-**Contributing.** Our source lives at
+## Contributing
+
+Our source lives at
 [WillIsback/grammaria-rc](https://github.com/WillIsback/grammaria-rc), and
 you can report issues and send pull requests through the
 [issue tracker](https://github.com/WillIsback/grammaria-rc/issues). If you
 change rules, filters, or the API, then run the parity comparison in
 `lt-golden/` against the Java goldens under `data/golden/` so that the
-results above stay true.
+parity results stay true.
 
-**Known issues.** English runs the `en-US` variant; the `en-GB` files in
-`data/en` aren't loaded. Our HTTP server exposes `/v2/check` and
-`/v2/languages`. The engine
+Parity is checked against Java LanguageTool 6.9-SNAPSHOT built from source,
+on 23,570 sentences drawn from LanguageTool's rule examples. On all of those
+texts our raw tokens and tags match, our disambiguated tokens and chunks
+match, and our matches agree in rule, span, message, and suggestions. Our
+`/v2/check` responses match on all 23,570 texts at the default level, and on
+the first 2,000 texts at the picky level.
+
+The comparison tools live in `lt-golden/`: `diff_matches.py`,
+`diff_tokens.py`, and `v2_diff.py` compare our dumps and `/v2/check`
+responses with Java, using `lt-golden/java/LtV2Probe.java` for the
+responses. Corpus and generated dumps live in `data/golden/`, which git
+ignores. Unit tests in Rust cover the engine and its filters, and the server
+has tests too.
+
+## Known Issues
+
+English runs the `en-US` variant; the `en-GB` files in `data/en` aren't
+loaded. Our HTTP server exposes `/v2/check` and `/v2/languages`. The engine
 skips LanguageTool's statistical n-gram and remote rules. French follows the
-Grammaria fork, with LanguageTool's French rules plus the fork's own rules
-and profile.
+Grammaria fork, with LanguageTool's French rules plus the additional rules
+and profile from the fork.
 
-**License.** This software is licensed under the terms of the GNU Lesser
-General Public License, version 2.1 or later, so see `crates/lt-engine/LICENSE`.
-Use it, redistribute it, modify it, and embed it in other software, while
-a modified engine that you redistribute stays under the same license.
-Notices for the projects the data and ported logic come from, which are
-LanguageTool, Morfologik, and the French dictionary data, are in
+## License
+
+This software is licensed under the terms of the GNU Lesser General Public
+License, version 2.1 or later, so see `crates/lt-engine/LICENSE`. Use it,
+redistribute it, modify it, and embed it in other software, while a modified
+engine that you redistribute stays under the same license. Notices for the
+projects the data and ported logic come from, which are LanguageTool,
+Morfologik, and the French dictionary data, are in
 `crates/lt-engine/THIRD_PARTY_LICENSES.md`.
 
-**Special thanks.** [LanguageTool](https://languagetool.org) by Daniel
-Naber and contributors gave us the rule files, dictionaries, and word lists
-that we read as they are, and its analysis chain and rule logic are what we
-ported from Java. [Grammaria](https://github.com/WillIsback/grammaria-rc) is
-the fork this engine started from, and it is where the French rules and
-profile in `crates/lt-engine/assets/fr` come from.
+## Special Thanks
+
+[LanguageTool](https://languagetool.org) by Daniel Naber and contributors
+gave us the rule files, dictionaries, and word lists that we read as they
+are, and its analysis chain and rule logic are what we ported from Java.
+[Grammaria](https://github.com/WillIsback/grammaria-rc) is the fork this
+engine started from, and it is where the French rules and profile in
+`crates/lt-engine/assets/fr` come from.
 [Morfologik](https://github.com/morfologik/morfologik-stemming) by Dawid
 Weiss and Marcin Miłkowski is the dictionary reader and speller we ported to
 Rust. [Grammalecte](https://grammalecte.net) and Dicollecte by Olivier R.
