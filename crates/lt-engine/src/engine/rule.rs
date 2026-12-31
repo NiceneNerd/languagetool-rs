@@ -29,6 +29,40 @@ pub struct RuleContext {
     pub disambig_unifier: UnifierConfiguration,
 }
 
+/// `RuleMatch.Type`: what the API reports as `type.typeName`
+/// (`AbstractPatternRule.getType`: `Hint` for the style issue types, the
+/// speller's `UnknownWord`, `Other` otherwise).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MatchType {
+    #[default]
+    Other,
+    Hint,
+    UnknownWord,
+}
+
+impl MatchType {
+    pub fn name(self) -> &'static str {
+        match self {
+            MatchType::Other => "Other",
+            MatchType::Hint => "Hint",
+            MatchType::UnknownWord => "UnknownWord",
+        }
+    }
+}
+
+/// Per-suggestion metadata (`SuggestedReplacement`) that survives the
+/// suggestion pipeline: the API's `shortDescription`, `type` and `confidence`
+/// fields.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuggestionMeta {
+    /// A rule-set description (`English (US)` of the variant suggestions).
+    pub short_description: Option<String>,
+    /// `SuggestionType.Curated`: from the curated top-suggestion tables.
+    pub curated: bool,
+    /// `setConfidence` (`SuggestedReplacement.topMatch`: 0.99).
+    pub confidence: Option<f32>,
+}
+
 /// Rule metadata (`Rule` / `AbstractPatternRule`).
 #[derive(Clone, Debug, Default)]
 pub struct RuleInfo {
@@ -56,6 +90,12 @@ pub struct RuleInfo {
     pub min_prev_matches: i32,
     pub distance_tokens: i32,
     pub is_style_file: bool,
+    /// The match type the API reports for this rule's matches.
+    pub match_type: MatchType,
+    /// `estimateContextForSureMatch` of a Java rule: `-1` for the text-level
+    /// rules, `1` for the word repetition and a/an rules; `None` for the
+    /// pattern and regex rules, which compute it from their tokens.
+    pub context_estimate: Option<i32>,
 }
 
 impl RuleInfo {
@@ -82,6 +122,18 @@ pub struct RuleMatch {
     pub short_message: String,
     pub suggestions: Vec<String>,
     pub original_error_str: String,
+    /// `RuleMatch.setSpecificRuleId`: the id a rule overrides per match
+    /// (the word-repeat rule appends the repeated lemma).
+    pub specific_id: Option<String>,
+    /// Per-suggestion metadata; empty when the rule sets none (every
+    /// suggestion default).
+    pub suggestion_meta: Vec<SuggestionMeta>,
+    /// `RuleMatch.setUrl`: the match's own URL (the rule's URL is on the
+    /// `RuleInfo`); wins over the rule's.
+    pub url: Option<String>,
+    /// A description built for this match (`AbstractSimpleReplaceRule2` puts
+    /// the matched word into the rule's description template).
+    pub description: Option<String>,
 }
 
 impl RuleMatch {
@@ -143,6 +195,10 @@ impl RuleMatch {
             short_message,
             suggestions,
             original_error_str,
+            specific_id: None,
+            suggestion_meta: Vec::new(),
+            url: None,
+            description: None,
         }
     }
 }

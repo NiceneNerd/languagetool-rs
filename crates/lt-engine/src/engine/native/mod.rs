@@ -135,7 +135,7 @@ pub fn english_native_rules(
     rules.push(Box::new(sentence_whitespace::SentenceWhitespaceRule::new_en(
         2,
     )));
-    rules.push(Box::new(long_sentence::LongSentenceRule::new(40)));
+    rules.push(Box::new(long_sentence::LongSentenceRule::new_en(40)));
     rules.push(Box::new(long_paragraph::LongParagraphRule::new()));
     rules.push(Box::new(unpaired_quotes::GenericUnpairedQuotesRule::english()));
     rules.push(Box::new(word_repeat::WordRepeatRule::english()));
@@ -158,8 +158,8 @@ pub fn english_native_rules(
         "EN_SIMPLE_REPLACE",
         "Check for wrong words/phrases: $match",
         "Wrong word",
-        &TYPOS_EN,
-        "misspelling",
+        &MISC_EN,
+        "uncategorized",
         &[&read("replace.txt")?, &read_optional("replace_custom.txt")?],
         "Did you mean $suggestions?",
         ", ",
@@ -172,7 +172,7 @@ pub fn english_native_rules(
         "EN_US_SIMPLE_REPLACE",
         "British words easily confused in American English: $match",
         "British word",
-        &TYPOS_EN,
+        &STYLE,
         "locale-violation",
         &[&read("en-US/replace.txt")?],
         "'$match' is a common British expression. Consider using expressions more common to American English.",
@@ -213,7 +213,7 @@ pub(crate) const CASING_EN: Category = Category {
     name: messages::CATEGORY_CASE_EN,
 };
 pub(crate) const TYPOS_EN: Category = Category {
-    id: "TYPO",
+    id: "TYPOS",
     name: messages::CATEGORY_TYPO_EN,
 };
 pub(crate) const PUNCTUATION_EN: Category = Category {
@@ -247,6 +247,13 @@ pub(crate) const STYLE: Category = Category {
 pub(crate) const MISC: Category = Category {
     id: "MISC",
     name: messages::CATEGORY_MISC,
+};
+
+/// `Categories.MISC` with the English bundle's name (the `messages` const
+/// is the French one).
+pub(crate) const MISC_EN: Category = Category {
+    id: "MISC",
+    name: "Miscellaneous",
 };
 
 /// The metadata of a Java rule: default on, no sub-id.
@@ -290,6 +297,10 @@ pub(crate) fn rule_match(
         short_message: short_message.to_string(),
         suggestions,
         original_error_str: String::new(),
+        specific_id: None,
+        suggestion_meta: Vec::new(),
+        url: None,
+        description: None,
     })
 }
 

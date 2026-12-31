@@ -4,7 +4,7 @@
 use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::token::Sentence;
-use super::{messages, prev_char_start, rule_info, rule_match, PUNCTUATION};
+use super::{messages, prev_char_start, rule_info, rule_match, PUNCTUATION, PUNCTUATION_EN};
 
 const COMMA: &str = ",";
 
@@ -24,15 +24,18 @@ impl DoublePunctuationRule {
     }
 
     pub fn with_lang(en: bool) -> DoublePunctuationRule {
-        DoublePunctuationRule {
-            en,
-            info: rule_info(
-                "DOUBLE_PUNCTUATION",
-                if en { messages::DESC_DOUBLE_PUNCT_EN } else { messages::DESC_DOUBLE_PUNCT },
-                &PUNCTUATION,
-                "typographical",
-            ),
+        let mut info = rule_info(
+            "DOUBLE_PUNCTUATION",
+            if en { messages::DESC_DOUBLE_PUNCT_EN } else { messages::DESC_DOUBLE_PUNCT },
+            if en { &PUNCTUATION_EN } else { &PUNCTUATION },
+            "typographical",
+        );
+        if en {
+            // `English.addRule`: `DoublePunctuationRule(messages, Tools.getUrl(...))`.
+            info.url =
+                Some("https://languagetool.org/insights/post/punctuation-guide/#what-are-periods".to_string());
         }
+        DoublePunctuationRule { en, info }
     }
 }
 

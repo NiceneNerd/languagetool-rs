@@ -54,15 +54,18 @@ impl UppercaseSentenceStartRule {
 
     fn with_messages(description: &'static str, incorrect_case: &'static str, short_message: &'static str) -> UppercaseSentenceStartRule {
         let pattern = |src: &str| re::compile(src, Flags::default()).expect("valid pattern");
+        let mut info = rule_info(
+            "UPPERCASE_SENTENCE_START",
+            description,
+            &CASING_EN,
+            "typographical",
+        );
+        info.context_estimate = Some(-1);
+        info.url = Some("https://languagetool.org/insights/post/spelling-capital-letters/".to_string());
         UppercaseSentenceStartRule {
             incorrect_case_message: incorrect_case,
             short_message,
-            info: rule_info(
-                "UPPERCASE_SENTENCE_START",
-                description,
-                &CASING_EN,
-                "typographical",
-            ),
+            info,
             numerals: pattern(NUMERALS_EN),
             no_protocol_url: pattern(NO_PROTOCOL_URL),
             e_mail: pattern(E_MAIL),

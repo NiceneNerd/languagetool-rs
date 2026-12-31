@@ -274,6 +274,15 @@ impl English {
     /// The sentences of the text with the found matches, what the
     /// embedding API builds its [`Match`](crate::api::Match) from.
     pub fn check_with_sentences(&self, text: &str) -> (Vec<Sentence>, Vec<super::checker::Found>) {
+        self.check_with_sentences_level(text, false)
+    }
+
+    /// The same at the default or the picky level.
+    pub fn check_with_sentences_level(
+        &self,
+        text: &str,
+        picky: bool,
+    ) -> (Vec<Sentence>, Vec<super::checker::Found>) {
         let ctx = &self.checker.ctx;
         let sentences = self.analyzer.analyze_with(text, |mut raw| {
             if let Some(chunker) = &self.chunker {
@@ -284,7 +293,7 @@ impl English {
             self.disambiguator
                 .disambiguate(Sentence::new(text, tokens, pre), ctx)
         });
-        let found = self.checker.check(&sentences);
+        let found = self.checker.check_level(&sentences, picky);
         (sentences, found)
     }
 }

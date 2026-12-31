@@ -19,7 +19,7 @@ use super::super::strtools;
 use super::super::token::{Sentence, SENTENCE_START};
 use super::{
     is_java_digit, java_split, java_trim, rule_info, rule_match, to_id, SpecificIdRule,
-    SpecificIds, MISC,
+    SpecificIds, MISC, MISC_EN,
 };
 use std::sync::Arc;
 
@@ -140,7 +140,7 @@ impl CompoundRule {
         let info = rule_info(
             "EN_COMPOUNDS",
             "Hyphenated words: $match",
-            &MISC,
+            &MISC_EN,
             "misspelling",
         );
         let keys = data.entries.iter().map(|compound| {
@@ -525,7 +525,7 @@ impl NativeRule for CompoundRule {
                     .as_ref()
                     .filter(|_| !listed)
                     .unwrap_or(string_to_check);
-                let Some(rule_match) = rule_match(
+                let Some(mut rule_match) = rule_match(
                     self.ids.rule_index(rule, key),
                     start_pos,
                     end_pos,
@@ -535,6 +535,10 @@ impl NativeRule for CompoundRule {
                 ) else {
                     break;
                 };
+                // `AbstractCompoundRule`: the description carries the text as
+                // written (`origStringToCheck`).
+                rule_match.description =
+                    Some(self.info.description.replace("$match", orig_string_to_check));
                 // Of the matches that start at the same place only the first
                 // is reported.
                 if prev_match_from != Some(start_pos) {

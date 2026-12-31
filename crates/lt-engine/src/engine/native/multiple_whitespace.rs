@@ -4,7 +4,7 @@
 use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::token::{Readings, Sentence};
-use super::{messages, rule_info, rule_match, TYPOGRAPHY};
+use super::{messages, rule_info, rule_match, TYPOGRAPHY, TYPOGRAPHY_EN};
 
 pub struct MultipleWhitespaceRule {
     en: bool,
@@ -22,15 +22,14 @@ impl MultipleWhitespaceRule {
     }
 
     pub fn with_lang(en: bool) -> MultipleWhitespaceRule {
-        MultipleWhitespaceRule {
-            en,
-            info: rule_info(
-                "WHITESPACE_RULE",
-                if en { messages::DESC_WHITESPACEREPETITION_EN } else { messages::DESC_WHITESPACEREPETITION },
-                &TYPOGRAPHY,
-                "whitespace",
-            ),
-        }
+        let mut info = rule_info(
+            "WHITESPACE_RULE",
+            if en { messages::DESC_WHITESPACEREPETITION_EN } else { messages::DESC_WHITESPACEREPETITION },
+            if en { &TYPOGRAPHY_EN } else { &TYPOGRAPHY },
+            "whitespace",
+        );
+        info.context_estimate = Some(-1);
+        MultipleWhitespaceRule { en, info }
     }
 }
 

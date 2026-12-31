@@ -113,7 +113,8 @@ impl SimpleReplaceRule {
         let info = rule_info(id, description, category, issue_type);
         let keys = order.into_iter().map(|word| {
             let sid = to_id(&format!("{}_{}", id, word));
-            let desc = format!("{}: {}", description.replace(": $match", ""), word);
+            // `AbstractSimpleReplaceRule2`: `getDescription().replace("$match", word)`.
+            let desc = description.replace("$match", &word);
             (word, sid, desc)
         });
         let (ids, rules) = SpecificIds::new(keys, &info);
@@ -176,12 +177,14 @@ impl SimpleReplaceRule {
         for text in files {
             load_words(text, &mut wrong_words, &mut order)?;
         }
-        let info = rule_info(
+        let mut info = rule_info(
             "EN_CONTRACTION_SPELLING",
             "Spelling of English contractions",
             &TYPOS_EN,
             "misspelling",
         );
+        info.url =
+            Some("https://languagetool.org/insights/post/grammar-contractions/".to_string());
         // No sub-rule ids: `ContractionSpellingRule` does not call
         // `useSubRuleSpecificIds`.
         let _ = order;
@@ -342,7 +345,12 @@ impl SimpleReplaceRule {
                 &message,
                 &self.short_message,
                 replacements,
-            ));
+            ).map(|mut m| {
+                // `AbstractSimpleReplaceRule2`: the description carries the
+                // matched text as written.
+                m.description = Some(self.info.description.replace("$match", original));
+                m
+            }));
         }
         matches
     }
@@ -515,7 +523,12 @@ impl SimpleReplaceRule {
             &message,
             &self.short_message,
             final_replacements,
-        ));
+        ).map(|mut m| {
+            m.description = Some(
+                self.info.description.replace("$match", &original_for_msg),
+            );
+            m
+        }));
         let _ = sentence;
     }
 }

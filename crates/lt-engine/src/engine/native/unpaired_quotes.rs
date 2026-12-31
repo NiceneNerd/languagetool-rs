@@ -41,13 +41,15 @@ impl GenericUnpairedQuotesRule {
         english_apostrophe_tags: bool,
     ) -> GenericUnpairedQuotesRule {
         let pattern = |src: &str| re::compile(src, Flags::default()).expect("valid pattern");
+        let mut info = rule_info(
+            rule_id,
+            messages::DESC_UNPAIRED_BRACKETS_EN,
+            &PUNCTUATION_EN,
+            "typographical",
+        );
+        info.context_estimate = Some(-1);
         GenericUnpairedQuotesRule {
-            info: rule_info(
-                rule_id,
-                messages::DESC_UNPAIRED_BRACKETS_EN,
-                &PUNCTUATION_EN,
-                "typographical",
-            ),
+            info,
             start_symbols: start_symbols.iter().map(|s| s.to_string()).collect(),
             end_symbols: end_symbols.iter().map(|s| s.to_string()).collect(),
             possible_apostrophe: pattern("['’']"),
@@ -60,12 +62,19 @@ impl GenericUnpairedQuotesRule {
 
     /// `EnglishUnpairedQuotesRule`: its own id and apostrophe handling.
     pub fn english() -> GenericUnpairedQuotesRule {
-        Self::with_symbols(
+        let mut rule = Self::with_symbols(
             "EN_UNPAIRED_QUOTES",
             &["“", "\"", "'", "‘"],
             &["”", "\"", "'", "’"],
             true,
-        )
+        );
+        // `EnglishUnpairedQuotesRule`: its own description and URL.
+        rule.info.description = messages::DESC_UNPAIRED_QUOTES_EN.to_string();
+        rule.info.url = Some(
+            "https://languagetool.org/insights/post/punctuation-guide/#what-are-quotation-marks"
+                .to_string(),
+        );
+        rule
     }
 
     fn find_corresponding(&self, symbol: &str) -> String {
@@ -216,12 +225,13 @@ impl NativeRule for GenericUnpairedQuotesRule {
             }
             let counterpart = self.find_corresponding(&quote.symbol);
             let message = messages::UNPAIRED_BRACKETS_EN.replace("{0}", &counterpart);
+            // Java constructs the match without a short message.
             matches.extend(super::rule_match(
                 rule,
                 quote.start_pos,
                 quote.start_pos + quote.symbol.len(),
                 &message,
-                "Punctuation",
+                "",
                 Vec::new(),
             ));
         };

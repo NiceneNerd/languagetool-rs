@@ -112,10 +112,12 @@ impl CheckRule {
                 }
                 extend_after_marker + longest_anti_pattern.max(longest_anti_pattern + longest_skip)
             }
-            // AvsAnRule overrides the base to 1; the other native rules and
-            // the regex rules keep the base of 0.
-            CheckRule::Native(r) if r.info().id == "EN_A_VS_AN" => 1,
-            CheckRule::Native(_) | CheckRule::Regex(_) => 0,
+            // The native rules carry the estimate of their Java class (the
+            // text-level rules: -1; the word repetition and a/an rules: 1).
+            CheckRule::Native(r) => r.info().context_estimate.unwrap_or(0),
+            // A regex rule (`RegexPatternRule`) can only be sure at the
+            // sentence end.
+            CheckRule::Regex(_) => -1,
         }
     }
 
@@ -146,6 +148,15 @@ pub struct Found {
     pub short_message: String,
     pub suggestions: Vec<String>,
     pub original: String,
+    /// `RuleMatch.getSpecificRuleId`: the id the rule overrides per match
+    /// (`None`: the rule's own id).
+    pub specific_id: Option<String>,
+    /// Per-suggestion metadata; empty when the rule sets none.
+    pub suggestion_meta: Vec<super::rule::SuggestionMeta>,
+    /// The match's own URL, over the rule's (`RuleMatch.setUrl`).
+    pub url: Option<String>,
+    /// The match's own description, over the rule's.
+    pub description: Option<String>,
 }
 
 /// How to walk the text-level rules, in LanguageTool's rule order.
@@ -158,15 +169,25 @@ enum TextRule {
 pub struct Checker {
     pub rules: Vec<CheckRule>,
     pub ctx: RuleContext,
-    /// Reported at the default level.
-    active: Vec<bool>,
+    /// The rules run and reported at the default level.
+    selection: Selection,
+    /// The same at the `picky` level (the rules tagged `picky` run too).
+    picky_selection: Option<Selection>,
     priority: Vec<i32>,
     picky: Vec<bool>,
+    /// `English.filterRuleMatches` is applied after the rule-group filter.
+    english: bool,
+}
+
+/// The part of a [`Checker`] that depends on the rule level: which rules
+/// run, in what order, and the index that narrows the candidates.
+#[derive(Default)]
+struct Selection {
+    /// Reported at this level.
+    active: Vec<bool>,
     text_rules: Vec<TextRule>,
     sentence_rules: Vec<usize>,
     index: RuleIndex,
-    /// `English.filterRuleMatches` is applied after the rule-group filter.
-    english: bool,
 }
 
 /// Which sentence rules can match a sentence at all (`RuleSet`): a rule
@@ -256,7 +277,7 @@ pub fn is_active_by_default(info: &RuleInfo) -> bool {
 impl Checker {
     /// Diagnostics: is the rule at this index active?
     pub fn is_active_pub(&self, index: usize) -> bool {
-        self.active.get(index).copied().unwrap_or(false)
+        self.selection.active.get(index).copied().unwrap_or(false)
     }
 
     /// Does the rule carry the `picky` tag (active only at the picky level)?
@@ -274,10 +295,11 @@ impl Checker {
 
     /// Diagnostics: the candidate sentence rules of one sentence.
     pub fn candidates_pub(&self, sentence: &Sentence) -> Vec<u32> {
-        self.index
-            .candidates(sentence, self.sentence_rules.len())
+        self.selection
+            .index
+            .candidates(sentence, self.selection.sentence_rules.len())
             .into_iter()
-            .map(|p| self.sentence_rules[p as usize] as u32)
+            .map(|p| self.selection.sentence_rules[p as usize] as u32)
             .collect()
     }
 
@@ -303,21 +325,31 @@ impl Checker {
         let mut checker = Checker {
             rules,
             ctx,
-            active: Vec::new(),
+            selection: Selection::default(),
+            picky_selection: None,
             priority,
             picky,
-            text_rules: Vec::new(),
-            sentence_rules: Vec::new(),
-            index: RuleIndex::default(),
             english: false,
         };
         checker.select(|_, by_default| by_default);
+        // `isRuleActiveForLevelAndToneTags` at the picky level: the rules
+        // tagged `picky` run as well (the off switches still apply).
+        checker.picky_selection = Some(Self::build_selection(&checker.rules, |info, _| {
+            !(info.category_default_off || info.default_off || info.default_temp_off)
+                && !(info.goal_specific && !info.tone_tags.is_empty())
+        }));
         checker
     }
 
     /// Choose the rules that report: `keep(rule, active by default)`.
     pub fn select(&mut self, keep: impl Fn(&RuleInfo, bool) -> bool) {
-        let rules = &self.rules;
+        self.selection = Self::build_selection(&self.rules, keep);
+    }
+
+    fn build_selection(
+        rules: &[CheckRule],
+        keep: impl Fn(&RuleInfo, bool) -> bool,
+    ) -> Selection {
         let active: Vec<bool> = rules
             .iter()
             .map(|r| keep(r.info(), is_active_by_default(r.info())))
@@ -359,10 +391,13 @@ impl Checker {
                 .into_iter()
                 .map(|(_, members)| TextRule::Repeated(members)),
         );
-        self.index = RuleIndex::build(rules, &sentence_rules);
-        self.active = active;
-        self.text_rules = text_rules;
-        self.sentence_rules = sentence_rules;
+        let index = RuleIndex::build(rules, &sentence_rules);
+        Selection {
+            active,
+            text_rules,
+            sentence_rules,
+            index,
+        }
     }
 
     pub fn info(&self, rule: usize) -> &RuleInfo {
@@ -372,6 +407,18 @@ impl Checker {
     /// All the matches of a text given as analysed sentences, filtered as
     /// LanguageTool does at the default level.
     pub fn check(&self, sentences: &[Sentence]) -> Vec<Found> {
+        self.check_selection(sentences, &self.selection)
+    }
+
+    /// The same at the default (`picky = false`) or the picky level.
+    pub fn check_level(&self, sentences: &[Sentence], picky: bool) -> Vec<Found> {
+        match (&self.picky_selection, picky) {
+            (Some(selection), true) => self.check_selection(sentences, selection),
+            _ => self.check(sentences),
+        }
+    }
+
+    fn check_selection(&self, sentences: &[Sentence], selection: &Selection) -> Vec<Found> {
         // Sentence start offsets, in bytes and in UTF-16 units.
         let mut starts: Vec<(usize, usize)> = Vec::with_capacity(sentences.len() + 1);
         let (mut b, mut u) = (0usize, 0usize);
@@ -397,6 +444,10 @@ impl Checker {
                 short_message: m.short_message,
                 suggestions: m.suggestions,
                 original: m.original_error_str,
+                specific_id: m.specific_id,
+                suggestion_meta: m.suggestion_meta,
+                url: m.url,
+                description: m.description,
             }
         };
         // A text-relative byte position -> (sentence, sentence-relative).
@@ -409,7 +460,7 @@ impl Checker {
         };
 
         let mut all: Vec<Found> = Vec::new();
-        for text_rule in &self.text_rules {
+        for text_rule in &selection.text_rules {
             match text_rule {
                 TextRule::Native(i) => {
                     let CheckRule::Native(rule) = &self.rules[*i] else {
@@ -446,6 +497,10 @@ impl Checker {
                             short_message: m.short_message,
                             suggestions: m.suggestions,
                             original: m.original_error_str,
+                            specific_id: m.specific_id,
+                            suggestion_meta: m.suggestion_meta,
+                            url: m.url,
+                            description: m.description,
                         });
                     }
                 }
@@ -456,8 +511,8 @@ impl Checker {
         }
         for (si, sentence) in sentences.iter().enumerate() {
             let mut matches: Vec<RuleMatch> = Vec::new();
-            for p in self.index.candidates(sentence, self.sentence_rules.len()) {
-                let i = self.sentence_rules[p as usize];
+            for p in selection.index.candidates(sentence, selection.sentence_rules.len()) {
+                let i = selection.sentence_rules[p as usize];
                 matches.extend(self.rules[i].match_sentence(i, sentence, &self.ctx));
             }
             if matches.is_empty() {
@@ -469,7 +524,7 @@ impl Checker {
         if all.is_empty() {
             return all;
         }
-        all.retain(|m| self.active[m.rule]);
+        all.retain(|m| selection.active[m.rule]);
         let all = self.same_rule_group_filter(all);
         if self.english {
             let all = self.fix_contraction_whitespace(all);

@@ -91,17 +91,41 @@ fn match_json(text: &str, m: &Match, language: Language) -> String {
         "{{\"message\":\"{}\"",
         json_escape(&super::typography::clean_suggestion(&m.message, language))
     );
-    if !m.short_message.is_empty() {
-        out.push_str(&format!(
-            ",\"shortMessage\":\"{}\"",
-            json_escape(&super::typography::clean_suggestion(&m.short_message, language))
-        ));
-    }
+    // Java writes the short message whenever it is set, and the rules set
+    // it to "" by default: the field is always there.
+    out.push_str(&format!(
+        ",\"shortMessage\":\"{}\"",
+        json_escape(&super::typography::clean_suggestion(&m.short_message, language))
+    ));
     out.push_str(",\"replacements\":[");
     out.push_str(
         &m.suggestions
             .iter()
-            .map(|s| format!("{{\"value\":\"{}\"}}", json_escape(s)))
+            .enumerate()
+            .map(|(i, s)| {
+                let meta = m.suggestion_meta.get(i);
+                let description = meta.and_then(|m| m.short_description.as_deref());
+                // `type` only when not `Default` (the curated top suggestions).
+                let kind = meta.and_then(|m| m.curated.then_some("Curated"));
+                let confidence = meta.and_then(|m| m.confidence);
+                let mut entry = format!("{{\"value\":\"{}\"", json_escape(s));
+                if let Some(desc) = description {
+                    entry.push_str(&format!(",\"shortDescription\":\"{}\"", json_escape(desc)));
+                }
+                if let Some(kind) = kind {
+                    entry.push_str(&format!(",\"type\":\"{kind}\""));
+                }
+                if let Some(c) = confidence {
+                    // Java writes the float without a trailing `.0`: 0.99.
+                    let mut text = format!("{c}");
+                    if text.ends_with(".0") {
+                        text.truncate(text.len() - 2);
+                    }
+                    entry.push_str(&format!(",\"confidence\":{text}"));
+                }
+                entry.push('}');
+                entry
+            })
             .collect::<Vec<_>>()
             .join(","),
     );
@@ -113,11 +137,9 @@ fn match_json(text: &str, m: &Match, language: Language) -> String {
     if !m.sentence.is_empty() {
         out.push_str(&format!(",\"sentence\":\"{}\"", json_escape(&m.sentence)));
     }
-    out.push_str(&format!(
-        ",\"type\":{{\"typeName\":\"{}\"}}",
-        if m.issue_type == "misspelling" { "UnknownWord" } else { "Other" }
-    ));
-    out.push_str(&format!(",\"rule\":{{\"id\":\"{}\"", json_escape(&m.full_rule_id)));
+    out.push_str(&format!(",\"type\":{{\"typeName\":\"{}\"}}", m.type_name));
+    // `getSpecificRuleId`: the rule's plain id (sub-rule numbers stay out).
+    out.push_str(&format!(",\"rule\":{{\"id\":\"{}\"", json_escape(&m.rule_id)));
     if let Some(sub) = &m.sub_id {
         out.push_str(&format!(",\"subId\":\"{}\"", json_escape(sub)));
     }
@@ -142,6 +164,11 @@ fn match_json(text: &str, m: &Match, language: Language) -> String {
         json_escape(&m.category_id),
         json_escape(&m.category_name)
     ));
+    if !m.tags.is_empty() {
+        out.push_str(",\"tags\":[");
+        out.push_str(&m.tags.iter().map(|t| format!("\"{}\"", json_escape(t))).collect::<Vec<_>>().join(","));
+        out.push(']');
+    }
     out.push_str(&format!(
         "}},\"ignoreForIncompleteSentence\":{},\"contextForSureMatch\":{}}}",
         m.context_for_sure_match == -1 || m.context_for_sure_match > 3,

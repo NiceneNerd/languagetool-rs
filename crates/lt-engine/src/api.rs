@@ -5,8 +5,11 @@
 //! `grammaria serve`, or a Rust program linking the crate directly), as
 //! opposed to the one-shot CLI in `main.rs`.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+
+use crate::engine::rule::SuggestionMeta;
 
 use crate::engine::pipeline::{load_french, French};
 use crate::engine::token::Sentence;
@@ -55,6 +58,13 @@ pub struct Match {
     pub context_for_sure_match: i32,
     /// The rule is off until the user enables it (`default="temp_off"`).
     pub temp_off: bool,
+    /// `RuleMatch.getType().toString()`: `Other`, `Hint` or `UnknownWord`.
+    pub type_name: &'static str,
+    /// The rule's tags (`picky`, ...); reported in the API's `rule.tags`.
+    pub tags: Vec<String>,
+    /// Per-suggestion metadata, same length as `suggestions`: the rule-set
+    /// description and whether the suggestion is curated.
+    pub suggestion_meta: Vec<SuggestionMeta>,
 }
 
 /// A loaded checker: dictionaries, disambiguation and rules, for one
@@ -62,6 +72,9 @@ pub struct Match {
 pub struct Engine {
     backend: Backend,
     notions: Notions,
+    /// `ShortDescriptionProvider`: the `<lang>/word_definitions.txt` table
+    /// (word → short description) added to the suggestions of every match.
+    definitions: HashMap<String, String>,
 }
 
 enum Backend {
@@ -70,10 +83,14 @@ enum Backend {
 }
 
 impl Backend {
-    fn check_with_sentences(&self, text: &str) -> (Vec<Sentence>, Vec<crate::engine::checker::Found>) {
+    fn check_with_sentences(
+        &self,
+        text: &str,
+        picky: bool,
+    ) -> (Vec<Sentence>, Vec<crate::engine::checker::Found>) {
         match self {
-            Backend::English(en) => en.check_with_sentences(text),
-            Backend::French(fr) => fr.check_with_sentences(text),
+            Backend::English(en) => en.check_with_sentences_level(text, picky),
+            Backend::French(fr) => fr.check_with_sentences_level(text, picky),
         }
     }
 
@@ -117,6 +134,20 @@ impl Language {
     }
 }
 
+/// `ShortDescriptionProvider.init`: the tab-separated `word_definitions.txt`
+/// next to the rule files; an unreadable or missing table is no table.
+fn load_definitions(dir: &Path) -> HashMap<String, String> {
+    let Ok(lines) = std::fs::read_to_string(dir.join("word_definitions.txt")) else {
+        return HashMap::new();
+    };
+    lines
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(word, def)| (word.to_string(), def.to_string()))
+        .collect()
+}
+
 /// The directory of LanguageTool's French resources inside a data directory:
 /// `DIR/lt` (with this project's own rules in `DIR/grammaria`), or `DIR`
 /// itself when it holds the files directly.
@@ -152,6 +183,7 @@ impl Engine {
         Ok(Engine {
             backend: Backend::English(crate::engine::pipeline_en::load_english_lt(&lt)?),
             notions: own.map_or(Ok(Notions::default()), |d| Notions::load(&d))?,
+            definitions: load_definitions(&lt),
         })
     }
 
@@ -162,6 +194,7 @@ impl Engine {
         Ok(Engine {
             backend: Backend::French(load_french(&lt)?),
             notions: own.map_or(Ok(Notions::default()), |d| Notions::load(&d))?,
+            definitions: load_definitions(&lt),
         })
     }
 
@@ -204,13 +237,34 @@ impl Engine {
     /// (wordiness, repetitions, register); LanguageTool reports them by
     /// default.
     pub fn check(&self, text: &str, style: bool) -> Vec<Match> {
-        let (sentences, found) = self.backend.check_with_sentences(text);
+        self.check_with_level(text, style, false)
+    }
+
+    /// Check a document at the default (`picky = false`) or the picky level
+    /// (the rules tagged `picky` run too, as LanguageTool's `level=picky`).
+    pub fn check_with_level(&self, text: &str, style: bool, picky: bool) -> Vec<Match> {
+        let (sentences, found) = self.backend.check_with_sentences(text, picky);
         // Byte offset at which each sentence starts.
-        let mut starts = Vec::with_capacity(sentences.len());
+        // Positions in `Found` are UTF-16 code units into the sentence texts,
+        // whose tokens cover the input character for character but may
+        // normalise it (a typographic apostrophe read as "'"), so the byte
+        // offsets `Match` reports are read off the original text.
+        let mut unit_to_byte = Vec::with_capacity(text.len() + 1);
+        for (i, c) in text.char_indices() {
+            for _ in 0..c.len_utf16() {
+                unit_to_byte.push(i);
+            }
+        }
+        unit_to_byte.push(text.len());
+        let byte_at = |unit: usize| -> usize {
+            unit_to_byte.get(unit).copied().unwrap_or(text.len())
+        };
+        // Sentence starts in UTF-16 code units.
+        let mut starts: Vec<usize> = Vec::with_capacity(sentences.len());
         let mut at = 0;
         for s in &sentences {
             starts.push(at);
-            at += s.text.len();
+            at += s.text.encode_utf16().count();
         }
         let mut matches = Vec::with_capacity(found.len());
         for f in found {
@@ -218,26 +272,59 @@ impl Engine {
             if info.is_style_file && !style {
                 continue;
             }
-            let sentence = match starts.binary_search(&f.from_byte) {
+            let sentence = match starts.binary_search(&f.from) {
                 Ok(i) => i,
                 Err(i) => i.saturating_sub(1),
             };
+            let from_byte = byte_at(f.from);
+            let to_byte = byte_at(f.to).max(from_byte);
+            // `JLanguageTool.extendSuggestions`: a description from
+            // `word_definitions.txt` unless the rule set a more specific one.
+            // Java runs the extension before the English contraction
+            // whitespace fixer prepends a space, so for those suggestions
+            // the description is looked up on the bare word.
+            let contraction_space =
+                f.original.starts_with('\'') || f.original.starts_with("n't");
+            let suggestion_meta = f
+                .suggestions
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let lookup_key = if contraction_space {
+                        s.strip_prefix(' ').unwrap_or(s)
+                    } else {
+                        s.as_str()
+                    };
+                    SuggestionMeta {
+                        short_description: f
+                            .suggestion_meta
+                            .get(i)
+                            .and_then(|m| m.short_description.clone())
+                            .or_else(|| self.definitions.get(lookup_key).cloned()),
+                        curated: f.suggestion_meta.get(i).is_some_and(|m| m.curated),
+                        confidence: f.suggestion_meta.get(i).and_then(|m| m.confidence),
+                    }
+                })
+                .collect();
             matches.push(Match {
                 rule_id: info.id.clone(),
                 sub_id: info.sub_id.clone(),
                 full_rule_id: info.full_id(),
-                description: info.description.clone(),
+                description: f
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| info.description.clone()),
                 message: f.message,
                 short_message: f.short_message,
                 suggestions: f.suggestions,
-                offset: f.from_byte,
-                length: f.to_byte.saturating_sub(f.from_byte),
+                offset: from_byte,
+                length: to_byte - from_byte,
                 category_id: info.category_id.clone(),
                 category_name: info.category_name.clone(),
                 issue_type: info.issue_type.clone(),
+                url: f.url.clone().or(info.url.clone()),
                 is_style: info.is_style_file,
                 source_file: info.source_file.clone(),
-                url: info.url.clone(),
                 sentence: sentences
                     .get(sentence)
                     .map(|s| s.text.trim().to_string())
@@ -248,6 +335,9 @@ impl Engine {
                     .checker()
                     .estimate_context_for_sure_match(f.rule),
                 temp_off: info.default_temp_off,
+                type_name: info.match_type.name(),
+                tags: info.tags.clone(),
+                suggestion_meta,
             });
         }
         matches
@@ -515,6 +605,9 @@ mod tests {
             notion: "NOTION".into(),
             context_for_sure_match: 0,
             temp_off: false,
+            type_name: "Other",
+            tags: Vec::new(),
+            suggestion_meta: Vec::new(),
         }
     }
 

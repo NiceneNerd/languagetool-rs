@@ -389,6 +389,9 @@ impl RuleFilter for DateCheckFilter {
                 year_token.end_pos(),
                 message,
             );
+            rule_match.url = Some(format!(
+                "https://www.timeanddate.com/calendar/?year={current_year}"
+            ));
             rule_match.suggestions = vec![if is_full_date_token {
                 format!("{current_year}-{month_str}-{day_str}")
             } else {
@@ -419,6 +422,11 @@ impl RuleFilter for DateCheckFilter {
             end_token.end_pos(),
             message,
         );
+        // `AbstractDateCheckWithSuggestionsFilter`: the calendar of the year
+        // the date names.
+        rule_match.url = Some(format!(
+            "https://www.timeanddate.com/calendar/?year={year}"
+        ));
         // The tokens from the week day to the day of the month, one of them
         // replaced.
         let rewrite = |replaced: i64, replacement: &str| -> String {

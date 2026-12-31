@@ -35,13 +35,17 @@ impl SpecificCaseRule {
             max_len = max_len.max(line.split(' ').count());
             proper.insert(line.to_lowercase(), line.to_string());
         }
+        let mut info = rule_info(
+            "EN_SPECIFIC_CASE",
+            "Checks upper/lower case spelling of some proper nouns",
+            &CASING_EN,
+            "misspelling",
+        );
+        info.url = Some(
+            "https://languagetool.org/insights/post/spelling-capital-letters/".to_string(),
+        );
         Ok(SpecificCaseRule {
-            info: rule_info(
-                "EN_SPECIFIC_CASE",
-                "Checks upper/lower case spelling of some proper nouns",
-                &CASING_EN,
-                "misspelling",
-            ),
+            info,
             proper,
             max_len,
         })

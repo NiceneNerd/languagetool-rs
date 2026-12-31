@@ -27,7 +27,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use super::super::checker::NativeRule;
 use super::super::pattern::{SpellChecker, Synthesizer, WordTagger};
-use super::super::rule::{is_punctuation_mark, RuleContext, RuleInfo, RuleMatch};
+use super::super::rule::{
+    is_punctuation_mark, MatchType, RuleContext, RuleInfo, RuleMatch, SuggestionMeta,
+};
 use super::super::strtools;
 use super::super::token::{Readings, Reading, Sentence};
 use super::fsa_builder::fsa_from_lines;
@@ -286,16 +288,49 @@ pub struct FrenchSpellerRule {
     message: String,
     short_message: String,
     /// `calcSpellerSuggestions` results, by word.
-    suggestions: Mutex<HashMap<String, Arc<Vec<String>>>>,
+    suggestions: Mutex<HashMap<String, Arc<Vec<SpellerSuggestion>>>>,
 }
 
 /// A match being built by `getRuleMatches`.
 struct Pending {
     from: usize,
     to: usize,
-    suggestions: Vec<String>,
+    suggestions: Vec<SpellerSuggestion>,
     /// A specific message (`addFormsToFirstMatch`/`replaceFormsOfFirstMatch`).
     message: Option<String>,
+    /// The recreated matches of those two paths drop the short message
+    /// (the `RuleMatch` constructor default `""` stays).
+    short_message: Option<String>,
+    /// `match.setUrl` of the blog links.
+    url: Option<String>,
+}
+
+/// A suggestion with its `SuggestedReplacement` metadata: the curated top
+/// suggestions and the descriptions of the variant suggestions travel with
+/// the text through the pipeline.
+#[derive(Clone, Debug)]
+struct SpellerSuggestion {
+    text: String,
+    meta: SuggestionMeta,
+}
+
+impl SpellerSuggestion {
+    fn plain(text: impl Into<String>) -> SpellerSuggestion {
+        SpellerSuggestion {
+            text: text.into(),
+            meta: SuggestionMeta::default(),
+        }
+    }
+
+    fn curated(text: impl Into<String>) -> SpellerSuggestion {
+        SpellerSuggestion {
+            text: text.into(),
+            meta: SuggestionMeta {
+                curated: true,
+                ..SuggestionMeta::default()
+            },
+        }
+    }
 }
 
 impl FrenchSpellerRule {
@@ -490,10 +525,11 @@ impl FrenchSpellerRule {
             info: RuleInfo {
                 id: "MORFOLOGIK_RULE_EN_US".to_string(),
                 sub_id: None,
-                description: "Possible spelling mistake found.".to_string(),
+                description: "Possible spelling mistake".to_string(),
                 category_id: "TYPOS".to_string(),
                 category_name: "Possible Typo".to_string(),
                 issue_type: "misspelling".to_string(),
+                match_type: MatchType::UnknownWord,
                 ..RuleInfo::default()
             },
             speller1,
@@ -684,19 +720,21 @@ impl FrenchSpellerRule {
                 }
             }
             if is_first_word && !matches.is_empty() && idx < tokens.len() - 1 {
-                // The suggestions of the sentence's first word are capitalised.
-                let mut new_replacements: Vec<String> = Vec::new();
+                // The suggestions of the sentence's first word are capitalised;
+                // Java rebuilds them as plain `SuggestedReplacement`s, so any
+                // description, confidence or type is dropped.
+                let mut texts: Vec<String> = Vec::new();
                 for replacement in &matches[0].suggestions {
-                    let replacement = if *replacement == replacement.to_lowercase() {
-                        strtools::uppercase_first_char(replacement)
+                    let replacement = if replacement.text == replacement.text.to_lowercase() {
+                        strtools::uppercase_first_char(&replacement.text)
                     } else {
-                        replacement.clone()
+                        replacement.text.clone()
                     };
-                    if !new_replacements.contains(&replacement) {
-                        new_replacements.push(replacement);
+                    if !texts.contains(&replacement) {
+                        texts.push(replacement);
                     }
                 }
-                matches[0].suggestions = new_replacements;
+                matches[0].suggestions = texts.into_iter().map(SpellerSuggestion::plain).collect();
             }
             if idx > 0 && is_first_word && !is_punctuation_mark(&token.token) {
                 is_first_word = false;
@@ -711,16 +749,26 @@ impl FrenchSpellerRule {
                     && m.to <= text.len()
                     && text.is_char_boundary(m.to)
             })
-            .map(|m| RuleMatch {
-                rule,
-                from_pos: m.from,
-                to_pos: m.to,
-                pattern_from: m.from,
-                pattern_to: m.to,
-                message: m.message.unwrap_or_else(|| self.message.clone()),
-                short_message: self.short_message.clone(),
-                suggestions: m.suggestions,
-                original_error_str: text[m.from..m.to].to_string(),
+            .map(|m| {
+                let suggestions: Vec<String> =
+                    m.suggestions.iter().map(|s| s.text.clone()).collect();
+                let suggestion_meta: Vec<SuggestionMeta> =
+                    m.suggestions.iter().map(|s| s.meta.clone()).collect();
+                RuleMatch {
+                    rule,
+                    from_pos: m.from,
+                    to_pos: m.to,
+                    pattern_from: m.from,
+                    pattern_to: m.to,
+                    message: m.message.unwrap_or_else(|| self.message.clone()),
+                    short_message: m.short_message.unwrap_or_else(|| self.short_message.clone()),
+                    suggestions,
+                    original_error_str: text[m.from..m.to].to_string(),
+                    specific_id: None,
+                    suggestion_meta,
+                    url: m.url,
+                    description: None,
+                }
             })
             .collect()
     }
@@ -741,8 +789,12 @@ impl FrenchSpellerRule {
         Pending {
             from: prev_pos,
             to: pos + covered_word.len(),
-            suggestions: vec![format!("{suggestion1} {suggestion2}").trim().to_string()],
+            suggestions: vec![SpellerSuggestion::plain(
+                format!("{suggestion1} {suggestion2}").trim().to_string(),
+            )],
             message: None,
+            short_message: None,
+            url: None,
         }
     }
 
@@ -813,9 +865,9 @@ impl FrenchSpellerRule {
                                 before_suggestion_str = format!("{prev_word} ");
                             }
                         }
-                        Some(m) => m
-                            .suggestions
-                            .push(format!("{sugg2a} {sugg2b}").trim().to_string()),
+                        Some(m) => m.suggestions.push(SpellerSuggestion::plain(
+                            format!("{sugg2a} {sugg2b}").trim().to_string(),
+                        )),
                     }
                 }
                 let sugg = format!("{prev_word}{word}");
@@ -826,13 +878,15 @@ impl FrenchSpellerRule {
                                 rule_match = Some(Pending {
                                     from: prev_start_pos,
                                     to: start_pos + word.len(),
-                                    suggestions: vec![sugg],
+                                    suggestions: vec![SpellerSuggestion::plain(sugg)],
                                     message: None,
+                                    short_message: None,
+                                    url: None,
                                 });
                                 before_suggestion_str = format!("{prev_word} ");
                             }
                         }
-                        Some(m) => m.suggestions.push(sugg),
+                        Some(m) => m.suggestions.push(SpellerSuggestion::plain(sugg)),
                     }
                 }
                 if rule_match.is_some() && misspelled(prev_word) {
@@ -882,9 +936,9 @@ impl FrenchSpellerRule {
                                 after_suggestion_str = format!(" {next_word}");
                             }
                         }
-                        Some(m) => m
-                            .suggestions
-                            .push(format!("{sugg2a} {sugg2b}").trim().to_string()),
+                        Some(m) => m.suggestions.push(SpellerSuggestion::plain(
+                            format!("{sugg2a} {sugg2b}").trim().to_string(),
+                        )),
                     }
                 }
                 let sugg = format!("{word}{next_word}");
@@ -895,13 +949,15 @@ impl FrenchSpellerRule {
                                 rule_match = Some(Pending {
                                     from: start_pos,
                                     to: next_start_pos + next_word.len(),
-                                    suggestions: vec![sugg],
+                                    suggestions: vec![SpellerSuggestion::plain(sugg)],
                                     message: None,
+                                    short_message: None,
+                                    url: None,
                                 });
                                 after_suggestion_str = format!(" {next_word}");
                             }
                         }
-                        Some(m) => m.suggestions.push(sugg),
+                        Some(m) => m.suggestions.push(SpellerSuggestion::plain(sugg)),
                     }
                 }
                 if rule_match.is_some() && misspelled(next_word) {
@@ -914,6 +970,8 @@ impl FrenchSpellerRule {
             to: start_pos + word.len(),
             suggestions: Vec::new(),
             message: None,
+            short_message: None,
+            url: None,
         });
 
         let mut prevent_further_suggestions = false;
@@ -935,7 +993,7 @@ impl FrenchSpellerRule {
                 {
                     rule_match
                         .suggestions
-                        .push(format!("{first_part} {second_part}"));
+                        .push(SpellerSuggestion::plain(format!("{first_part} {second_part}")));
                     prevent_further_suggestions = true;
                 } else {
                     before_suggestion_str = format!("{first_part} ");
@@ -946,9 +1004,13 @@ impl FrenchSpellerRule {
         if !prevent_further_suggestions {
             // `appendLazySuggestions` + `joinBeforeAfterSuggestions`.
             for suggestion in self.calc_speller_suggestions(clean_word).iter() {
-                rule_match.suggestions.push(format!(
-                    "{before_suggestion_str}{suggestion}{after_suggestion_str}"
-                ));
+                rule_match.suggestions.push(SpellerSuggestion {
+                    text: format!(
+                        "{before_suggestion_str}{}{after_suggestion_str}",
+                        suggestion.text
+                    ),
+                    meta: suggestion.meta.clone(),
+                });
             }
         }
         if !self.french_suggestion_order {
@@ -960,29 +1022,49 @@ impl FrenchSpellerRule {
                     forms[0], form_name, pos_name, baseform
                 ));
                 // `addFormsToFirstMatch`: the forms come first, deduped
-                // keeping the first occurrence.
-                let mut deduped: Vec<String> =
+                // keeping the first occurrence; the recreated match drops
+                // the short message.
+                rule_match.short_message = Some(String::new());
+                let mut deduped: Vec<SpellerSuggestion> =
                     Vec::with_capacity(forms.len() + rule_match.suggestions.len());
-                for suggestion in forms.into_iter().chain(rule_match.suggestions.drain(..)) {
-                    if !deduped.contains(&suggestion) {
+                for suggestion in forms
+                    .into_iter()
+                    .map(SpellerSuggestion::plain)
+                    .chain(rule_match.suggestions.drain(..))
+                {
+                    if !deduped.iter().any(|s| s.text == suggestion.text) {
                         deduped.push(suggestion);
                     }
                 }
                 rule_match.suggestions = deduped;
             } else if let Some(variant) = self.british.get(&word.to_lowercase()) {
                 // `replaceFormsOfFirstMatch`: the variant suggestion replaces
-                // all others.
+                // all others; it carries the language name as its
+                // description, and the recreated match drops the short
+                // message.
                 rule_match.message =
                     Some(format!("Possible spelling mistake. '{word}' is British English."));
+                rule_match.short_message = Some(String::new());
                 let suggestion = if strtools::starts_with_uppercase(word) {
                     strtools::uppercase_first_char(variant)
                 } else {
                     variant.clone()
                 };
-                rule_match.suggestions = vec![suggestion];
+                rule_match.suggestions = vec![SpellerSuggestion {
+                    text: suggestion,
+                    meta: SuggestionMeta {
+                        short_description: Some("English (US)".to_string()),
+                        ..SuggestionMeta::default()
+                    },
+                }];
+                // The blog links of `AbstractEnglishSpellerRule`: the word
+                // is valid in another variant, so point at the post about it.
+                rule_match.url = variant_blog_link(word).map(str::to_string);
             }
             // `cleanSuggestions`, applied lazily.
-            rule_match.suggestions.retain(Self::clean_suggestion_kept);
+            rule_match
+                .suggestions
+                .retain(|s| Self::clean_suggestion_kept(&s.text));
         }
         Some(rule_match)
     }
@@ -1014,7 +1096,7 @@ impl FrenchSpellerRule {
     }
 
     /// `calcSpellerSuggestions` (cached by word).
-    fn calc_speller_suggestions(&self, word: &str) -> Arc<Vec<String>> {
+    fn calc_speller_suggestions(&self, word: &str) -> Arc<Vec<SpellerSuggestion>> {
         if let Some(found) = self
             .suggestions
             .lock()
@@ -1032,22 +1114,36 @@ impl FrenchSpellerRule {
         computed
     }
 
-    fn compute_speller_suggestions(&self, word: &str) -> Vec<String> {
+    fn compute_speller_suggestions(&self, word: &str) -> Vec<SpellerSuggestion> {
         let only_suggestions = Self::only_suggestions(word);
         if !only_suggestions.is_empty() {
-            return only_suggestions;
+            // `getOnlySuggestions` returns `SuggestedReplacement.topMatch`:
+            // high confidence, and a description for the profileration entry.
+            let short_description = (word == "Profileration" || word == "profileration")
+                .then(|| "rapid expansion".to_string());
+            return only_suggestions
+                .into_iter()
+                .map(|text| SpellerSuggestion {
+                    text,
+                    meta: SuggestionMeta {
+                        short_description: short_description.clone(),
+                        confidence: Some(0.99),
+                        curated: false,
+                    },
+                })
+                .collect();
         }
-        let words_of = |speller: &MorfologikMultiSpeller| -> Vec<String> {
+        let words_of = |speller: &MorfologikMultiSpeller| -> Vec<SpellerSuggestion> {
             speller
                 .weighted_suggestions_from_default_dicts(word)
                 .iter()
-                .map(|s| s.word.clone())
+                .map(|s| SpellerSuggestion::plain(s.word.clone()))
                 .collect()
         };
         let mut default_suggestions = words_of(&self.speller1);
         let only_case_differs = default_suggestions
             .first()
-            .is_some_and(|first| strtools::equals_ignore_case(word, first));
+            .is_some_and(|first| strtools::equals_ignore_case(word, &first.text));
         let length = strtools::utf16_len(word);
         if length >= 3 && (only_case_differs || default_suggestions.is_empty()) {
             // speller1 uses a maximum edit distance of 1, it won't find
@@ -1058,12 +1154,16 @@ impl FrenchSpellerRule {
             }
         }
         // `addHyphenSuggestions`, then the curated top suggestions; both
-        // prepended.
-        let mut top_suggestions: Vec<String> = Vec::new();
+        // prepended. The top suggestions are the API's `Curated` type.
+        let mut top_suggestions: Vec<SpellerSuggestion> = Vec::new();
         if default_suggestions.is_empty() && word.contains('-') {
             self.add_hyphen_suggestions(word, &mut top_suggestions);
         }
-        top_suggestions.extend(self.additional_top_suggestions(word));
+        top_suggestions.extend(
+            self.additional_top_suggestions(word)
+                .into_iter()
+                .map(SpellerSuggestion::curated),
+        );
         default_suggestions.splice(0..0, top_suggestions);
         if default_suggestions.is_empty() {
             return Vec::new();
@@ -1071,20 +1171,23 @@ impl FrenchSpellerRule {
         // `SpellingCheckRule.filterSuggestions`: no prohibited word; a
         // "X s" candidate whose X is a proper noun becomes "X's" and "X",
         // both moved to the front ("Michael s" → "Michael's").
-        let mut new_suggestions: Vec<String> = Vec::with_capacity(default_suggestions.len());
+        let mut new_suggestions: Vec<SpellerSuggestion> =
+            Vec::with_capacity(default_suggestions.len());
         for suggestion in default_suggestions {
-            if self.is_prohibited(&suggestion) {
+            if self.is_prohibited(&suggestion.text) {
                 continue;
             }
-            if suggestion.ends_with(" s") {
-                let without_s = if strtools::utf16_len(&suggestion) > 3 {
-                    &suggestion[..suggestion.len() - " s".len()]
+            if suggestion.text.ends_with(" s") {
+                let without_s = if strtools::utf16_len(&suggestion.text) > 3 {
+                    &suggestion.text[..suggestion.text.len() - " s".len()]
                 } else {
                     ""
                 };
                 if self.is_proper_noun(without_s) {
-                    new_suggestions.insert(0, without_s.to_string());
-                    new_suggestions.insert(0, format!("{without_s}'s"));
+                    // "Michael s" -> "Michael's", both marked curated.
+                    new_suggestions.insert(0, SpellerSuggestion::curated(without_s.to_string()));
+                    new_suggestions
+                        .insert(0, SpellerSuggestion::curated(format!("{without_s}'s")));
                     continue;
                 }
             }
@@ -1092,17 +1195,20 @@ impl FrenchSpellerRule {
         }
         // `filterDupes` + `filterNoSuggestWords` (English:
         // `lcDoNotSuggestWords`).
-        let mut filtered: Vec<String> = Vec::with_capacity(new_suggestions.len());
+        let mut filtered: Vec<SpellerSuggestion> = Vec::with_capacity(new_suggestions.len());
         for suggestion in new_suggestions {
-            if !filtered.contains(&suggestion)
+            if !filtered.iter().any(|s| s.text == suggestion.text)
                 && (self.french_suggestion_order
-                    || !self.no_suggest.contains(&suggestion.to_lowercase()))
+                    || !self.no_suggest.contains(&suggestion.text.to_lowercase()))
             {
                 filtered.push(suggestion);
             }
         }
         if self.french_suggestion_order {
-            order_suggestions(filtered, word)
+            order_suggestions(filtered.into_iter().map(|s| s.text).collect(), word)
+                .into_iter()
+                .map(SpellerSuggestion::plain)
+                .collect()
         } else {
             // `AbstractEnglishSpellerRule.filterSuggestions`: drop the
             // 'timezones'→'timezone s' artifacts.
@@ -1114,7 +1220,7 @@ impl FrenchSpellerRule {
             filtered.retain(|s| {
                 contains_token
                     .as_ref()
-                    .is_none_or(|r| !r.is_full_match(s))
+                    .is_none_or(|r| !r.is_full_match(&s.text))
             });
             filtered
         }
@@ -1250,7 +1356,7 @@ impl FrenchSpellerRule {
     /// `AbstractEnglishSpellerRule.addHyphenSuggestions`: correct each part
     /// of a hyphenated word, "assuming only one part of the hyphenated word
     /// has a typo".
-    fn add_hyphen_suggestions(&self, word: &str, top_suggestions: &mut Vec<String>) {
+    fn add_hyphen_suggestions(&self, word: &str, top_suggestions: &mut Vec<SpellerSuggestion>) {
         let parts: Vec<&str> = word.split('-').collect();
         for (i, part) in parts.iter().enumerate() {
             if self.is_misspelled(part) {
@@ -1265,7 +1371,7 @@ impl FrenchSpellerRule {
                         .map(|(j, p)| if j == i { first.clone() } else { (*p).to_string() })
                         .collect::<Vec<_>>()
                         .join("-");
-                    top_suggestions.push(suggestion);
+                    top_suggestions.push(SpellerSuggestion::curated(suggestion));
                 }
             }
         }
@@ -2081,3 +2187,57 @@ static CLEAN_SUGGESTION_SUFFIXES: &[&str] = &[
     " ism",
     " ma",
 ];
+
+
+/// `AbstractEnglishSpellerRule`'s blog links: the posts about British vs
+/// American spelling, matched against a word that is valid in another
+/// variant (`match.setUrl`).
+fn variant_blog_link(word: &str) -> Option<&'static str> {
+    use std::sync::OnceLock;
+    use crate::re::{Flags, Regex};
+    static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let case_insensitive = Flags {
+        case_insensitive: true,
+        unicode_case: true,
+        ..Flags::default()
+    };
+    let patterns = PATTERNS.get_or_init(|| {
+        [
+            (r#".*[yi][zs]e([sd])?|.*[yi][zs]ings?|.*i[zs]ations?"#, r#"https://quillbot.com/blog/category/uk-vs-us/"#),
+            (r#".*(defen[cs]e|offen[sc]e|preten[sc]e).*"#, r#"https://quillbot.com/blog/category/uk-vs-us/"#),
+            (r#".*og|.*ogue"#, r#"https://quillbot.com/blog/category/uk-vs-us/"#),
+            (r#".*(or|our).*"#, r#"https://languagetool.org/insights/post/our-or/#colour-or-color%E2%80%94colourise-or-colorize"#),
+            (r#".*e?able|.*dge?ments?|aging|ageing|ax|axe|.*grame?s?|neuron|neurone|neurons|neurones"#, r#"https://languagetool.org/insights/post/our-or/#likeable-vs-likable-judgement-vs-judgment-oestrogen-vs-estrogen"#),
+            (r#".*(centre|center).*|.*(re|er)"#, r#"https://languagetool.org/insights/post/re-vs-er/#the-difference-of-%E2%80%9C-reer%E2%80%9D-at-the-center-of-attention"#),
+            (r#"canceled|cancelled|canceling|cancelling|chili|chilli|chilies|chillies|chilis|chillis|counselor|counsellor|counselors|counsellors|defueled|defuelled|defueling|defuelling|defuelings|defuellings|dialed|dialled|dialer|dialler|dialers|diallers|dialing|dialling|dialog|dialogue|dialogize|dialogise|dialogized|dialogised|dialogizes|dialogises|dialogizing|dialogising|dialogs|dialogues|dialyzable|dialysable|dialyze|dialyse|dialyzed|dialysed|dialyzes|dialyses|dialyzing|dialysing|enroll|enrol|enrolled|enroled|enrolling|enroling|enrollment|enrolment|enrollments|enrolments|enrolls|enrols|fueled|fuelled|fueling|fuelling|fulfill|fulfil|fulfillment|fulfilment|fulfills|fulfils|installment|instalment|installments|instalments|jewelry|jewellery|labeled|labelled|labeling|labelling|marvelous|marvellous|medalist|medallist|medalists|medallists|modeled|modelled|modeling|modelling|noise-canceling|noise-cancelling|refueled|refuelled|refueling|refuelling|relabeled|relabelled|relabeling|relabelling|remodeled|remodelled|remodeling|remodelling|signalization|signalisation|signalize|signalise|signalized|signalised|signalizes|signalises|signalizing|signalising|skillful|skilful|skillfully|skilfully|tranquilize|tranquillize|tranquilized|tranquillized|tranquilizes|tranquillizes|traveled|travelled|traveler|traveller|travelers|travellers|traveling|travelling|uncanceled|uncancelled|uncanceling|uncancelling|unlabeled|unlabelled|wooly|woolly"#, r#"https://languagetool.org/insights/post/re-vs-er/#british-english-prefers-doubling-consonants-doesn%E2%80%99t-it"#),
+            (r#"airfoil|aerofoil|airfoils|aerofoils|airplane|aeroplane|airplanes|aeroplanes|aluminum|aluminium|artifact|artefact|artifacts|artefacts|backdraft|backdraught|cozy|cosy|"#, r#"https://languagetool.org/insights/post/re-vs-er/#more-radical-differences-between-british-and-american-english-spellings"#),
+            (r#"amenorrhea|amenorrhoea|anesthesia|anaesthesia|anesthesias|anaesthesias|anesthetic|anaesthetic|anesthetically|anaesthetically|anesthetics|anaesthetics|anesthetist|anaesthetist|anesthetists|anaesthetists|anesthetization|anaesthetisation|anesthetizations|anaesthetisations|anesthetize|anaesthetise|anesthetized|anaesthetised|anesthetizes|anaesthetises|anesthetizing|anaesthetising|archeological|archaeological|archeologically|archaeologically|archeologies|archaeologies|archeology|archaeology|cesium|caesium|diarrhea|diarrhoea|diarrheal|diarrhoeal|dyslipidemia|dyslipidaemia|dyslipidemias|dyslipidaemias|edematous|oedematous|encyclopedia|encyclopaedia|encyclopedias|encyclopaedias|eon|aeon|eons|aeons|esophagi|oesophagi|esophagus|oesophagus|esophaguses|oesophaguses|esthetic|aesthetic|esthetical|aesthetical|esthetically|aesthetically|esthetician|aesthetician|estheticians|aestheticians|estrogen|oestrogen|estrus|oestrus|etiologies|aetiologies|etiology|aetiology|feces|faeces|fetal|foetal|fetus|foetus|fetuses|foetuses|gastroesophageal|gastro-oesophageal|glycemic|glycaemic|gynecomastia|gynaecomastia|hematemesis|haematemesis|hematoma|haematoma|hematomas|haematomas|hematopoietic|haematopoietic|hematuria|haematuria|hematurias|haematurias|hemolytic|haemolytic|hemophilia|haemophilia|hemorrhage|haemorrhage|hemorrhages|haemorrhages|hemostasis|haemostasis|homeopathies|homoeopathies|homeopathy|homoeopathy|hyperemia|hyperaemia|hyperemic|hyperaemic|hypnopedia|hypnopaedia|hypnopedic|hypnopaedic|hypocalcaemia|hypocalcaemia|hypokalaemic|hypokalemic|kinesthesia|kinaesthesia|kinesthesis|kinaesthesis|kinesthetic|kinaesthetic|kinesthetically|kinaesthetically|maneuver|manoeuvre|maneuvers|manoeuvres|orthopedic|orthopaedic|orthopedics|orthopaedics|paleoecology|palaeoecology|paleogeographical|palaeogeographical|paleogeographically|palaeogeographically|paleogeography|palaeogeography|paresthesia|paraesthesia|pediatric|paediatric|pediatrically|paediatrically|pediatrician|paediatrician|pediatricians|paediatricians|pedomorphic|paedomorphic|pedophile|paedophile|pedophiles|paedophiles|polycythemia|polycythaemia|pretorium|praetorium|pyorrhea|pyorrhoea|septicemia|septicaemia|synesthesia|synaesthesia|synesthete|synaesthete|synesthetes|synaesthetes|tracheoesophageal|tracheo-oesophageal"#, r#"https://languagetool.org/insights/post/our-or/#likeable-vs-likable-judgement-vs-judgment-oestrogen-vs-estrogen"#),
+        ]
+        .into_iter()
+        .map(|(pattern, link)| {
+            (
+                Regex::new(pattern, case_insensitive).expect("blog link pattern"),
+                link,
+            )
+        })
+        .collect()
+    });
+    patterns
+        .iter()
+        .find(|(regex, _)| regex.is_full_match(word))
+        .map(|(_, link)| *link)
+}
+
+#[cfg(test)]
+mod blog_link_tests {
+    use super::*;
+
+    #[test]
+    fn blog_links_match_inflected_british_words() {
+        assert_eq!(
+            variant_blog_link("neighbourhoods"),
+            Some("https://languagetool.org/insights/post/our-or/#colour-or-color%E2%80%94colourise-or-colorize")
+        );
+        assert_eq!(variant_blog_link("realised"), Some("https://quillbot.com/blog/category/uk-vs-us/"));
+    }
+}

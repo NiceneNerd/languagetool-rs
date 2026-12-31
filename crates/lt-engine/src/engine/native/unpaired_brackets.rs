@@ -61,6 +61,10 @@ impl GenericUnpairedBracketsRule {
     pub fn new_en_brackets(start_symbols: &[&str], end_symbols: &[&str]) -> GenericUnpairedBracketsRule {
         let mut rule = Self::with_lang(start_symbols, end_symbols, true);
         rule.info.id = "EN_UNPAIRED_BRACKETS".to_string();
+        rule.info.url = Some(
+            "https://languagetool.org/insights/post/punctuation-guide/#what-are-parentheses"
+                .to_string(),
+        );
         rule
     }
 
@@ -71,14 +75,16 @@ impl GenericUnpairedBracketsRule {
             "different number of start and end symbols"
         );
         let pattern = |src: &str| re::compile(src, Flags::default()).expect("valid pattern");
+        let mut info = rule_info(
+            "UNPAIRED_BRACKETS",
+            if en { messages::DESC_UNPAIRED_BRACKETS_EN } else { messages::DESC_UNPAIRED_BRACKETS },
+            &PUNCTUATION_EN,
+            "typographical",
+        );
+        info.context_estimate = Some(-1);
         GenericUnpairedBracketsRule {
             en,
-            info: rule_info(
-                "UNPAIRED_BRACKETS",
-                if en { messages::DESC_UNPAIRED_BRACKETS_EN } else { messages::DESC_UNPAIRED_BRACKETS },
-                &PUNCTUATION_EN,
-                "typographical",
-            ),
+            info,
             start_symbols: start_symbols.iter().map(|s| s.to_string()).collect(),
             end_symbols: end_symbols.iter().map(|s| s.to_string()).collect(),
             unique: end_symbols

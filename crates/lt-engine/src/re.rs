@@ -338,62 +338,66 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn quantifier(&mut self, atom: Node) -> Result<Node, Error> {
-        self.skip_comments();
-        let (min, max) = match self.peek() {
-            Some('?') => {
-                self.i += 1;
-                (0, 1)
-            }
-            Some('*') => {
-                self.i += 1;
-                (0, u32::MAX)
-            }
-            Some('+') => {
-                self.i += 1;
-                (1, u32::MAX)
-            }
-            Some('{') => {
-                // `{n}`, `{n,}`, `{n,m}`; anything else is a literal brace.
-                let save = self.i;
-                self.i += 1;
-                let mut a = String::new();
-                while let Some(c) = self.peek().filter(char::is_ascii_digit) {
-                    a.push(c);
+    fn quantifier(&mut self, mut atom: Node) -> Result<Node, Error> {
+        // Java's regex allows stacked quantifiers (`[0-9,.]*{1,30}`): each
+        // quantifier wraps the previous node.
+        loop {
+            self.skip_comments();
+            let (min, max) = match self.peek() {
+                Some('?') => {
                     self.i += 1;
+                    (0, 1)
                 }
-                let mut b = a.clone();
-                let mut open = false;
-                if self.eat(',') {
-                    b.clear();
+                Some('*') => {
+                    self.i += 1;
+                    (0, u32::MAX)
+                }
+                Some('+') => {
+                    self.i += 1;
+                    (1, u32::MAX)
+                }
+                Some('{') => {
+                    // `{n}`, `{n,}`, `{n,m}`; anything else is a literal brace.
+                    let save = self.i;
+                    self.i += 1;
+                    let mut a = String::new();
                     while let Some(c) = self.peek().filter(char::is_ascii_digit) {
-                        b.push(c);
+                        a.push(c);
                         self.i += 1;
                     }
-                    open = b.is_empty();
+                    let mut b = a.clone();
+                    let mut open = false;
+                    if self.eat(',') {
+                        b.clear();
+                        while let Some(c) = self.peek().filter(char::is_ascii_digit) {
+                            b.push(c);
+                            self.i += 1;
+                        }
+                        open = b.is_empty();
+                    }
+                    if a.is_empty() || !self.eat('}') {
+                        self.i = save;
+                        return Ok(atom);
+                    }
+                    let min: u32 = a.parse().unwrap_or(0);
+                    let max: u32 = if open {
+                        u32::MAX
+                    } else {
+                        b.parse().unwrap_or(min)
+                    };
+                    (min, max)
                 }
-                if a.is_empty() || !self.eat('}') {
-                    self.i = save;
-                    return Ok(atom);
-                }
-                let min: u32 = a.parse().unwrap_or(0);
-                let max: u32 = if open {
-                    u32::MAX
-                } else {
-                    b.parse().unwrap_or(min)
-                };
-                (min, max)
-            }
-            _ => return Ok(atom),
-        };
-        let greed = if self.eat('?') {
-            Greed::Lazy
-        } else if self.eat('+') {
-            Greed::Possessive
-        } else {
-            Greed::Greedy
-        };
-        Ok(Node::Repeat(Box::new(atom), min, max, greed))
+                _ => return Ok(atom),
+            };
+            let greed = if self.eat('?') {
+                Greed::Lazy
+            } else if self.eat('+') {
+                Greed::Possessive
+            } else {
+                Greed::Greedy
+            };
+            atom = Node::Repeat(Box::new(atom), min, max, greed);
+        }
     }
 
     /// One atom. A `\Q..\E` run yields several literal nodes, and only the

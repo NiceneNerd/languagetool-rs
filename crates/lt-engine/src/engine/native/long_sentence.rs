@@ -18,18 +18,44 @@ pub struct LongSentenceRule {
 
 impl LongSentenceRule {
     pub fn new(max_words: usize) -> LongSentenceRule {
+        Self::with_lang(max_words, false)
+    }
+
+    /// The English rule (`org.languagetool.rules.en.LongSentenceRule`): its
+    /// wording and the blog link.
+    pub fn new_en(max_words: usize) -> LongSentenceRule {
+        Self::with_lang(max_words, true)
+    }
+
+    fn with_lang(max_words: usize, en: bool) -> LongSentenceRule {
         let limit = max_words.to_string();
+        let desc = if en {
+            messages::LONG_SENTENCE_RULE_DESC_EN
+        } else {
+            messages::LONG_SENTENCE_RULE_DESC
+        };
         let mut info = rule_info(
             "TOO_LONG_SENTENCE",
-            &messages::LONG_SENTENCE_RULE_DESC.replace("{0}", &limit),
+            &desc.replace("{0}", &limit),
             &STYLE,
             "style",
         );
+        info.context_estimate = Some(-1);
         info.tags = vec!["picky".to_string()];
+        if en {
+            info.url = Some(
+                "https://languagetool.org/insights/post/splitting-long-sentences/".to_string(),
+            );
+        }
+        let message = if en {
+            messages::LONG_SENTENCE_RULE_MSG2_EN
+        } else {
+            messages::LONG_SENTENCE_RULE_MSG2
+        };
         LongSentenceRule {
             info,
             max_words,
-            message: messages::LONG_SENTENCE_RULE_MSG2.replace("{0}", &limit),
+            message: message.replace("{0}", &limit),
         }
     }
 }

@@ -4,7 +4,7 @@
 use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::token::{Readings, Sentence};
-use super::{messages, rule_info, rule_match, TYPOGRAPHY};
+use super::{messages, rule_info, rule_match, TYPOGRAPHY, TYPOGRAPHY_EN};
 
 pub struct SentenceWhitespaceRule {
     en: bool,
@@ -19,14 +19,16 @@ impl SentenceWhitespaceRule {
     }
 
     pub fn with_lang(max_spaces_between_sentences: usize, en: bool) -> SentenceWhitespaceRule {
+        let mut info = rule_info(
+            "SENTENCE_WHITESPACE",
+            if en { messages::MISSING_SPACE_BETWEEN_SENTENCES_EN } else { messages::MISSING_SPACE_BETWEEN_SENTENCES },
+            if en { &TYPOGRAPHY_EN } else { &TYPOGRAPHY },
+            "whitespace",
+        );
+        info.context_estimate = Some(-1);
         SentenceWhitespaceRule {
             en,
-            info: rule_info(
-                "SENTENCE_WHITESPACE",
-                if en { messages::MISSING_SPACE_BETWEEN_SENTENCES_EN } else { messages::MISSING_SPACE_BETWEEN_SENTENCES },
-                &TYPOGRAPHY,
-                "whitespace",
-            ),
+            info,
             max_spaces_between_sentences,
         }
     }

@@ -16,7 +16,7 @@ use super::pattern::{
 };
 use super::performer::TokenPattern;
 use super::rule::{
-    FilterRef, PatternRule, RegexRule, RuleFilter, RuleInfo, TokenRule, PLEASE_SPELL_ME,
+    FilterRef, MatchType, PatternRule, RegexRule, RuleFilter, RuleInfo, TokenRule, PLEASE_SPELL_ME,
 };
 use super::token::{Reading, Tag};
 use super::unifier::UnifierConfiguration;
@@ -1276,6 +1276,13 @@ impl GrammarHandler {
             category_id: self.category_id.clone(),
             category_name: self.category_name.clone(),
             category_default_off: self.category_default_off,
+            // `AbstractPatternRule.getType`: the clients read the style
+            // issue types as a `Hint`.
+            match_type: match issue_type.as_str() {
+                "style" | "register" | "locale-violation" | "localeViolation" => MatchType::Hint,
+                _ => MatchType::Other,
+            },
+            context_estimate: None,
             issue_type,
             default_off: self.default_off,
             default_temp_off: self.default_temp_off,
@@ -1348,6 +1355,10 @@ impl GrammarHandler {
                     regex_str = replace_spaces_in_regex(&regex_str);
                 }
                 if let Ok(pattern) = re::compile(&regex_str, flags) {
+                    // `RegexPatternRule`: its matches keep `RuleMatch`'s
+                    // default type (the pattern-rule `getType` is not used).
+                    let mut info = info;
+                    info.match_type = MatchType::Other;
                     self.rules.push(GrammarRule::Regex(RegexRule {
                         info,
                         pattern,

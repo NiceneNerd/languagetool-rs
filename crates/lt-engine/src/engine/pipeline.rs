@@ -264,8 +264,17 @@ impl French {
 
     /// The same, with the analysed sentences the matches were found in.
     pub fn check_with_sentences(&self, text: &str) -> (Vec<Sentence>, Vec<Found>) {
+        self.check_with_sentences_level(text, false)
+    }
+
+    /// The same at the default or the picky level.
+    pub fn check_with_sentences_level(
+        &self,
+        text: &str,
+        picky: bool,
+    ) -> (Vec<Sentence>, Vec<Found>) {
         let sentences = self.analyze(text);
-        let mut found = self.checker.check(&sentences);
+        let mut found = self.checker.check_level(&sentences, picky);
         if self.ignore_unknown_proper_nouns {
             found.retain(|m| {
                 self.checker.info(m.rule).id != SPELLING_RULE_ID

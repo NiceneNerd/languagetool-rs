@@ -28,6 +28,7 @@ impl LongParagraphRule {
             &STYLE,
             "style",
         );
+        info.context_estimate = Some(-1);
         info.default_off = true;
         info.tags = vec!["picky".to_string()];
         LongParagraphRule {

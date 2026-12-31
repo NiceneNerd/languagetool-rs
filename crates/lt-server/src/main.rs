@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use lt_engine::api::{Engine, Language, Match};
+use lt_engine::api::{Engine, Language};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 /// A loaded language with the codes the API accepts for it.
@@ -229,11 +229,7 @@ fn check(state: &Server_, request: Request, form: Vec<(String, String)>, picky_d
         Some(other) => return bad_request(request, &format!("Invalid level: {other}")),
     };
 
-    let mut matches: Vec<Match> = loaded.engine.check(text, true);
-    if !picky {
-        // `isRuleActiveForLevelAndToneTags` at the default level: the rules
-        // tagged `picky` do not run.
-        matches.retain(|m| !loaded.engine.is_picky(&m.full_rule_id));
-    }
+    // Style rules are reported (LanguageTool's default mode).
+    let matches = loaded.engine.check_with_level(text, true, picky);
     answer(request, 200, "application/json", v2::check_response(&loaded.engine, text, &matches));
 }

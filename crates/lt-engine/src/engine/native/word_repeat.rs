@@ -7,7 +7,7 @@ use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::strtools;
 use super::super::token::Sentence;
-use super::{is_java_digit, rule_info, rule_match, MISC};
+use super::{is_java_digit, rule_info, rule_match, MISC_EN};
 use crate::re::{self, Flags};
 
 pub struct WordRepeatRule {
@@ -16,14 +16,16 @@ pub struct WordRepeatRule {
 
 impl WordRepeatRule {
     pub fn english() -> WordRepeatRule {
-        WordRepeatRule {
-            info: rule_info(
-                "ENGLISH_WORD_REPEAT_RULE",
-                "Word repetition",
-                &MISC,
-                "duplication",
-            ),
-        }
+        // `WordRepeatRule.getDescription`: `desc_repetition` (English).
+        let mut info = rule_info(
+            "ENGLISH_WORD_REPEAT_RULE",
+            "Word repetition (e.g. 'will will')",
+            &MISC_EN,
+            "duplication",
+        );
+        // `WordRepeatRule.estimateContextForSureMatch`.
+        info.context_estimate = Some(1);
+        WordRepeatRule { info }
     }
 
     /// `WordRepeatRule.isWord`.

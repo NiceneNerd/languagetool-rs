@@ -8,7 +8,7 @@ use super::super::checker::NativeRule;
 use super::super::rule::{RuleContext, RuleInfo, RuleMatch};
 use super::super::strtools;
 use super::super::token::Sentence;
-use super::{messages, rule_info, rule_match, TYPOS_EN};
+use super::{rule_info, rule_match, MISC_EN};
 use crate::re::{self, Flags, Regex};
 
 const DESC: &str = "Use of 'a' vs. 'an'";
@@ -54,8 +54,14 @@ impl AvsAnRule {
         let det_a = std::fs::read_to_string(dir.join("det_a.txt"))?;
         let det_an = std::fs::read_to_string(dir.join("det_an.txt"))?;
         let pattern = |src: &str| re::compile(src, Flags::default()).expect("valid pattern");
+        // `AvsAnRule`: `setCategory(MISC)`, `setLocQualityIssueType(Misspelling)`.
+        let mut info = rule_info("EN_A_VS_AN", DESC, &MISC_EN, "misspelling");
+        // `AvsAnRule.estimateContextForSureMatch`.
+        info.context_estimate = Some(1);
+        // `AvsAnRule`: `setUrl(Tools.getUrl(...))`.
+        info.url = Some("https://languagetool.org/insights/post/indefinite-articles/".to_string());
         Ok(AvsAnRule {
-            info: rule_info("EN_A_VS_AN", DESC, &TYPOS_EN, "grammar"),
+            info,
             requires_a: load_set(&det_a),
             requires_an: load_set(&det_an),
             dash_quote: pattern(DASH_QUOTE),

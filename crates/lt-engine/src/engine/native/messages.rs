@@ -29,6 +29,8 @@ pub const MISSING_SPACE_BETWEEN_SENTENCES: &str = "Espace manquante entre les ph
 pub const ADD_SPACE_BETWEEN_SENTENCES: &str = "Ajoutez une espace entre les phrases.";
 /// `{0}` stands for the word limit.
 pub const LONG_SENTENCE_RULE_DESC: &str = "Lisibilité\u{a0}: la phrase contient plus de {0} mots";
+pub const LONG_SENTENCE_RULE_DESC_EN: &str = "Readability: sentence over {0} words";
+pub const LONG_SENTENCE_RULE_MSG2_EN: &str = "This sentence is over {0} words long. Consider splitting it up, as shorter sentences make the text easier to read.";
 /// `{0}` stands for the word limit.
 pub const LONG_SENTENCE_RULE_MSG2: &str = "Cette phrase contient plus de {0} mots. Divisez-la afin d’obtenir une phrase plus concise, et ainsi améliorer la lisibilité de votre texte.";
 /// `{0}` stands for the word limit.
@@ -59,7 +61,9 @@ pub const DOUBLE_DOTS_SHORT_EN: &str = "Two consecutive dots";
 pub const DOUBLE_COMMAS_SHORT_EN: &str = "Two consecutive commas";
 pub const TWO_DOTS_EN: &str = "Two consecutive dots";
 pub const TWO_COMMAS_EN: &str = "Two consecutive commas";
-pub const DESC_UNPAIRED_BRACKETS_EN: &str = "Unpaired brackets or quotes";
+pub const DESC_UNPAIRED_BRACKETS_EN: &str =
+    "Unpaired braces, brackets, quotation marks and similar symbols";
+pub const DESC_UNPAIRED_QUOTES_EN: &str = "Unpaired quotation marks";
 pub const UNPAIRED_BRACKETS_EN: &str = "Unpaired symbol: '{0}' seems to be missing";
 pub const DESC_UPPERCASE_SENTENCE_EN: &str =
     "Checks that a sentence starts with an uppercase letter";
