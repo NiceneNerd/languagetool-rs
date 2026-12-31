@@ -200,7 +200,7 @@ impl Engine_ {
     /// string indices, the default), `"utf16"` or `"bytes"`.
     ///
     /// The computation releases the GIL, so other Python threads keep
-    /// running; each thread should use its own `Engine`.
+    /// running while the text is checked.
     #[pyo3(signature = (text, *, style=None, picky=None, unit="codepoints"))]
     fn check(
         &self,
